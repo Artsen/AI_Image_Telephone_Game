@@ -45,6 +45,7 @@ export function CompareView({
   const [sequence, setSequence] = useState<SequenceProjection | null>(null);
   const [lineage, setLineage] = useState<Lineage | null>(null);
   const [analysis, setAnalysis] = useState<Comparison | null>(null);
+  const [analysisBusy, setAnalysisBusy] = useState(false);
   const [drift, setDrift] = useState<DriftSeries | null>(null);
   const [a, setA] = useState(0);
   const [b, setB] = useState(1);
@@ -83,13 +84,16 @@ export function CompareView({
   useEffect(() => {
     if (!frameA || !frameB || frameA.artifactId === frameB.artifactId) {
       setAnalysis(null);
+      setAnalysisBusy(false);
       return;
     }
     let current = true;
+    setAnalysisBusy(true);
     void api
       .compare(frameA.artifactId, frameB.artifactId)
       .then((value) => current && setAnalysis(value))
-      .catch((caught: Error) => current && setError(caught.message));
+      .catch((caught: Error) => current && setError(caught.message))
+      .finally(() => current && setAnalysisBusy(false));
     return () => {
       current = false;
     };
@@ -307,6 +311,11 @@ export function CompareView({
           }
         />
       </section>
+      {analysisBusy && (
+        <p className="analysis-busy" role="status">
+          <LoaderCircle className="spinner" size={14} /> Computing local metrics
+        </p>
+      )}
       <p className="metric-disclaimer">
         Drift metrics estimate visual change between normalized images. They do
         not determine whether an image is better, semantically correct, or
