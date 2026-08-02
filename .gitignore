@@ -1,0 +1,16 @@
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.pyc
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+artifacts-*.png
+data/*
+!data/.gitkeep
+apps/api/image_telephone.db
+apps/web/.vite/
