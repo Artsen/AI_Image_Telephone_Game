@@ -1,0 +1,17 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    openai_api_key: str | None = None
+    image_telephone_data_dir: Path = Path("data")
+    image_telephone_mock_generation: bool = False
+    image_telephone_api_host: str = "127.0.0.1"
+    image_telephone_api_port: int = 8000
+    image_telephone_web_host: str = "127.0.0.1"
+    image_telephone_web_port: int = 5173
+    max_upload_bytes: int = 20 * 1024 * 1024
