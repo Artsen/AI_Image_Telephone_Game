@@ -1,0 +1,11 @@
+{
+  "name": "@image-telephone/contracts",
+  "version": "2.0.0-alpha.1",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "dependencies": {
+    "zod": "^4.0.15"
+  }
+}

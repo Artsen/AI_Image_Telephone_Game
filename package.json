@@ -1,0 +1,37 @@
+{
+  "name": "image-telephone",
+  "version": "2.0.0-alpha.1",
+  "private": true,
+  "workspaces": [
+    "apps/web",
+    "packages/contracts"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:api": "node scripts/python.mjs -m uvicorn app.main:app --app-dir apps/api --reload --host 127.0.0.1 --port 8000",
+    "dev:web": "npm run dev --workspace apps/web",
+    "format": "prettier --write . && node scripts/python.mjs -m ruff format apps/api",
+    "format:check": "prettier --check . && node scripts/python.mjs -m ruff format --check apps/api",
+    "lint": "eslint . --max-warnings=0 && node scripts/python.mjs -m ruff check apps/api",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present && node scripts/python.mjs -m pytest apps/api/tests",
+    "test:e2e": "playwright test",
+    "build": "npm run build --workspaces --if-present",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run build"
+  },
+  "engines": {
+    "node": ">=20",
+    "python": ">=3.12"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.10.2",
+    "@eslint/js": "^9.32.0",
+    "@playwright/test": "^1.54.2",
+    "eslint": "^9.32.0",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "eslint-plugin-react-refresh": "^0.4.20",
+    "globals": "^16.3.0",
+    "prettier": "^3.6.2",
+    "typescript-eslint": "^8.39.0"
+  }
+}

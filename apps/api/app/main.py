@@ -1,0 +1,229 @@
+from __future__ import annotations
+
+import importlib.util
+import uuid
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import FastAPI, File, Form, Header, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+
+from app.config import Settings
+from app.domain.models import (
+    ErrorDetail,
+    ErrorResponse,
+    Health,
+    Readiness,
+    ReadinessCheck,
+    Run,
+    RuntimeConfiguration,
+    ToolManifest,
+)
+from app.repositories.database import Database, DatabaseError
+from app.repositories.runs import RunRepository
+from app.services.errors import AppError, public_error
+from app.services.generation import GenerationService
+from app.services.openai_adapter import MODELS, MockImageAdapter, OpenAIImageAdapter
+from app.services.storage import MEDIA_TYPES, StorageService
+
+VERSION = "2.0.0-alpha.1"
+
+
+def create_app(settings: Settings | None = None, adapter: object | None = None) -> FastAPI:
+    runtime = settings or Settings()
+    data_root = Path(runtime.image_telephone_data_dir).resolve()
+    storage = StorageService(data_root, runtime.max_upload_bytes)
+    database = Database(data_root / "image-telephone.sqlite3")
+    repository = RunRepository(database)
+    provider = adapter or (
+        MockImageAdapter() if runtime.image_telephone_mock_generation else OpenAIImageAdapter()
+    )
+    service = GenerationService(repository, storage, provider, runtime.openai_api_key)  # type: ignore[arg-type]
+    app = FastAPI(title="Image Telephone API", version=VERSION)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[
+            f"http://{runtime.image_telephone_web_host}:{runtime.image_telephone_web_port}",
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+        ],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    app.state.repository, app.state.storage, app.state.generation_service = (
+        repository,
+        storage,
+        service,
+    )
+
+    @app.exception_handler(AppError)
+    async def app_error_handler(request: Request, error: AppError) -> JSONResponse:
+        payload = ErrorResponse(
+            error=ErrorDetail(
+                code=error.code,
+                message=error.safe_message,
+                requestId=request.headers.get("x-request-id", uuid.uuid4().hex),
+            )
+        )
+        return JSONResponse(status_code=error.status_code, content=payload.model_dump())
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_handler(request: Request, error: RequestValidationError) -> JSONResponse:
+        payload = ErrorResponse(
+            error=ErrorDetail(
+                code="validation_error",
+                message="The request could not be validated.",
+                requestId=request.headers.get("x-request-id", uuid.uuid4().hex),
+                details=[
+                    {"location": list(item["loc"]), "message": item["msg"], "type": item["type"]}
+                    for item in error.errors()
+                ],
+            )
+        )
+        return JSONResponse(status_code=422, content=payload.model_dump())
+
+    @app.exception_handler(DatabaseError)
+    async def database_error_handler(request: Request, error: DatabaseError) -> JSONResponse:
+        payload = ErrorResponse(
+            error=ErrorDetail(
+                code="database_failure",
+                message="The local run database is unavailable.",
+                requestId=request.headers.get("x-request-id", uuid.uuid4().hex),
+            )
+        )
+        return JSONResponse(status_code=500, content=payload.model_dump())
+
+    @app.exception_handler(Exception)
+    async def unknown_error_handler(request: Request, error: Exception) -> JSONResponse:
+        payload = ErrorResponse(
+            error=ErrorDetail(
+                code="unknown_failure",
+                message="The request failed unexpectedly.",
+                requestId=request.headers.get("x-request-id", uuid.uuid4().hex),
+            )
+        )
+        return JSONResponse(status_code=500, content=payload.model_dump())
+
+    @app.get("/health", response_model=Health)
+    def health() -> Health:
+        return Health(status="ok", version=VERSION)
+
+    @app.get("/ready", response_model=Readiness)
+    def ready() -> Readiness:
+        checks = {
+            "database": ReadinessCheck(
+                status="ok" if database.ready() else "error",
+                detail="SQLite is accessible." if database.ready() else "SQLite is unavailable.",
+            ),
+            "storage": ReadinessCheck(
+                status="ok" if storage.writable() else "error",
+                detail="Managed storage is writable."
+                if storage.writable()
+                else "Managed storage is unavailable.",
+            ),
+            "configuration": ReadinessCheck(
+                status="ok"
+                if runtime.openai_api_key or runtime.image_telephone_mock_generation
+                else "warning",
+                detail="Provider credentials are configured."
+                if runtime.openai_api_key
+                else "A temporary browser key is required for real generation.",
+            ),
+            "openaiSdk": ReadinessCheck(
+                status="ok" if importlib.util.find_spec("openai") else "error",
+                detail="OpenAI SDK is available.",
+            ),
+        }
+        status = (
+            "ready" if all(check.status != "error" for check in checks.values()) else "not_ready"
+        )
+        return Readiness(status=status, checks=checks)
+
+    @app.get("/api/tool-manifest", response_model=ToolManifest)
+    def manifest() -> ToolManifest:
+        return ToolManifest(
+            schemaVersion="1.0",
+            id="image-telephone",
+            name="Image Telephone",
+            description="Local-first image replication workspace",
+            version=VERSION,
+            category="image",
+            capabilities=[
+                "image.upload",
+                "image.generate",
+                "job.progress",
+                "history",
+                "telemetry",
+                "artifact.download",
+            ],
+            apiVersion="v1",
+            healthEndpoint="/health",
+            readinessEndpoint="/ready",
+        )
+
+    @app.get("/api/config", response_model=RuntimeConfiguration)
+    def config() -> RuntimeConfiguration:
+        return RuntimeConfiguration(
+            apiVersion="v1",
+            defaultModel=MODELS[0].id,
+            models=MODELS,
+            apiKeyConfigured=bool(runtime.openai_api_key),
+            maxUploadBytes=runtime.max_upload_bytes,
+            supportedMediaTypes=list(MEDIA_TYPES),
+        )
+
+    @app.get("/api/runs", response_model=list[Run])
+    def list_runs() -> list[Run]:
+        return repository.list()
+
+    @app.get("/api/runs/{run_id}", response_model=Run)
+    def get_run(run_id: str) -> Run:
+        run = repository.get(run_id)
+        if run is None:
+            raise public_error("not_found", "The requested run was not found.")
+        return run
+
+    @app.post("/api/runs", response_model=Run, status_code=201)
+    def create_run(
+        image: Annotated[UploadFile, File()],
+        name: Annotated[str, Form()],
+        prompt: Annotated[str, Form()],
+        model: Annotated[str, Form()],
+        x_openai_api_key: Annotated[str | None, Header()] = None,
+    ) -> Run:
+        return service.create(
+            image.file,
+            image.filename or "source",
+            image.content_type or "",
+            name,
+            prompt,
+            model,
+            x_openai_api_key,
+        )
+
+    def artifact_response(artifact_id: str, download: bool) -> FileResponse:
+        result = repository.artifact_path(artifact_id)
+        if result is None:
+            raise public_error("not_found", "The requested artifact was not found.")
+        artifact, relative_path = result
+        return FileResponse(
+            storage.resolve(relative_path),
+            media_type=artifact.mediaType,
+            filename=artifact.displayName if download else None,
+            content_disposition_type="attachment" if download else "inline",
+        )
+
+    @app.get("/api/artifacts/{artifact_id}/content")
+    def artifact_content(artifact_id: str) -> FileResponse:
+        return artifact_response(artifact_id, False)
+
+    @app.get("/api/artifacts/{artifact_id}/download")
+    def artifact_download(artifact_id: str) -> FileResponse:
+        return artifact_response(artifact_id, True)
+
+    return app
+
+
+app = create_app()
