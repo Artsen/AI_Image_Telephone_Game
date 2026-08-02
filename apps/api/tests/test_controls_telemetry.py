@@ -235,6 +235,7 @@ def test_existing_database_migrates_without_losing_run_rows(tmp_path) -> None:
     assert row is not None
     assert row["size"] == "auto"
     assert row["pricing_version"] is None
+    assert row["lineage_id"] == "lin_legacy"
 
 
 def test_restart_preserves_stop_request_and_marks_attempt_interrupted(data_dir) -> None:
