@@ -3,7 +3,19 @@ from __future__ import annotations
 from sqlite3 import Row
 from typing import Any
 
-from app.domain.models import Artifact, Run, RunStatus, Step, StepStatus, now_iso
+from app.domain.models import (
+    Artifact,
+    AttemptStatus,
+    CostBasis,
+    GenerationAttempt,
+    Run,
+    RunStatus,
+    Step,
+    StepStatus,
+    UsageTelemetry,
+    now_iso,
+)
+from app.services.pricing import format_micro_usd
 
 from .database import Database
 
@@ -26,7 +38,26 @@ def artifact_contract(row: Row) -> Artifact:
     )
 
 
-def step_contract(row: Row) -> Step:
+def attempt_contract(row: Row) -> GenerationAttempt:
+    return GenerationAttempt(
+        id=row["id"],
+        stepId=row["step_id"],
+        attemptNumber=row["attempt_number"],
+        status=AttemptStatus(row["status"]),
+        startedAt=row["started_at"],
+        completedAt=row["completed_at"],
+        latencyMs=row["latency_ms"],
+        providerRequestId=row["provider_request_id"],
+        providerStatusCode=row["provider_status_code"],
+        errorCode=row["error_code"],
+        errorMessage=row["error_message"],
+        retryDelayMs=row["retry_delay_ms"],
+        retryReason=row["retry_reason"],
+    )
+
+
+def step_contract(row: Row, attempts: list[GenerationAttempt] | None = None) -> Step:
+    cost = row["estimated_cost_micro_usd"]
     return Step(
         id=row["id"],
         runId=row["run_id"],
@@ -35,11 +66,30 @@ def step_contract(row: Row) -> Step:
         inputArtifactId=row["input_artifact_id"],
         outputArtifactId=row["output_artifact_id"],
         model=row["model"],
+        resolvedModel=row["resolved_model"],
+        size=row["size"],
+        quality=row["quality"],
+        outputFormat=row["output_format"],
         promptSnapshot=row["prompt_snapshot"],
         latencyMs=row["latency_ms"],
         retryCount=row["retry_count"],
         errorCode=row["error_code"],
         errorMessage=row["error_message"],
+        providerRequestId=row["provider_request_id"],
+        usage=UsageTelemetry(
+            inputTextTokens=row["input_text_tokens"],
+            cachedInputTextTokens=row["cached_input_text_tokens"],
+            inputImageTokens=row["input_image_tokens"],
+            cachedInputImageTokens=row["cached_input_image_tokens"],
+            outputImageTokens=row["output_image_tokens"],
+            totalTokens=row["total_tokens"],
+        ),
+        estimatedCostMicroUsd=cost,
+        estimatedCostUsd=format_micro_usd(cost),
+        costBasis=CostBasis(row["cost_basis"]) if row["cost_basis"] else None,
+        pricingVersion=row["pricing_version"],
+        costComplete=bool(row["cost_complete"]),
+        attempts=attempts or [],
         createdAt=row["created_at"],
         startedAt=row["started_at"],
         completedAt=row["completed_at"],
@@ -90,12 +140,19 @@ class RunRepository:
                 "SELECT * FROM artifacts WHERE run_id = ? ORDER BY created_at", (run_id,)
             )
         ]
-        steps = [
-            step_contract(item)
-            for item in self.db.query_all(
-                "SELECT * FROM steps WHERE run_id = ? ORDER BY step_index", (run_id,)
-            )
-        ]
+        step_rows = self.db.query_all(
+            "SELECT * FROM steps WHERE run_id = ? ORDER BY step_index", (run_id,)
+        )
+        attempts_by_step: dict[str, list[GenerationAttempt]] = {}
+        for attempt_row in self.db.query_all(
+            """SELECT generation_attempts.* FROM generation_attempts
+            JOIN steps ON steps.id = generation_attempts.step_id
+            WHERE steps.run_id = ? ORDER BY steps.step_index, attempt_number""",
+            (run_id,),
+        ):
+            attempt = attempt_contract(attempt_row)
+            attempts_by_step.setdefault(attempt.stepId, []).append(attempt)
+        steps = [step_contract(item, attempts_by_step.get(item["id"], [])) for item in step_rows]
         source = next((item for item in artifacts if item.id == row["source_artifact_id"]), None)
         return Run(
             id=row["id"],
@@ -105,12 +162,24 @@ class RunRepository:
             sourceArtifactId=row["source_artifact_id"],
             prompt=row["prompt"],
             model=row["model"],
+            resolvedModel=row["resolved_model"],
+            size=row["size"],
+            quality=row["quality"],
+            outputFormat=row["output_format"],
+            pricingVersion=row["pricing_version"],
             requestedIterations=row["requested_iterations"],
             completedIterations=row["completed_iterations"],
             createdAt=row["created_at"],
             startedAt=row["started_at"],
             completedAt=row["completed_at"],
             totalLatencyMs=row["total_latency_ms"],
+            estimatedCostMicroUsd=row["estimated_cost_micro_usd"],
+            estimatedCostUsd=format_micro_usd(row["estimated_cost_micro_usd"]) or "0.000000",
+            estimatedBudgetMicroUsd=row["estimated_budget_micro_usd"],
+            estimatedBudgetUsd=format_micro_usd(row["estimated_budget_micro_usd"]),
+            stopRequestedAt=row["stop_requested_at"],
+            stopReason=row["stop_reason"],
+            stoppedAt=row["stopped_at"],
             sourceArtifact=source,
             steps=steps,
             artifacts=artifacts,
@@ -142,11 +211,91 @@ class RunRepository:
         )
         return int(row["next_index"]) if row else 1
 
+    def next_attempt_number(self, step_id: str) -> int:
+        row = self.db.query_one(
+            """SELECT COALESCE(MAX(attempt_number), 0) + 1 AS next_attempt
+            FROM generation_attempts WHERE step_id = ?""",
+            (step_id,),
+        )
+        return int(row["next_attempt"]) if row else 1
+
+    def step_row(self, run_id: str, step_index: int) -> Row | None:
+        return self.db.query_one(
+            "SELECT * FROM steps WHERE run_id = ? AND step_index = ?",
+            (run_id, step_index),
+        )
+
+    def attempt_row(self, step_id: str, attempt_number: int) -> Row | None:
+        return self.db.query_one(
+            "SELECT * FROM generation_attempts WHERE step_id = ? AND attempt_number = ?",
+            (step_id, attempt_number),
+        )
+
+    def request_stop(self, run_id: str, requested_at: str, reason: str) -> str | None:
+        with self.db.connect() as connection:
+            row = connection.execute("SELECT status FROM runs WHERE id = ?", (run_id,)).fetchone()
+            if row is None:
+                return None
+            status = row["status"]
+            if status == RunStatus.QUEUED.value:
+                connection.execute(
+                    """UPDATE runs SET status = 'canceled', stop_requested_at = ?,
+                    stop_reason = ?, stopped_at = ?, completed_at = ? WHERE id = ?""",
+                    (requested_at, reason, requested_at, requested_at, run_id),
+                )
+                return RunStatus.CANCELED.value
+            if status == RunStatus.RUNNING.value:
+                connection.execute(
+                    """UPDATE runs SET stop_requested_at = COALESCE(stop_requested_at, ?),
+                    stop_reason = COALESCE(stop_reason, ?) WHERE id = ?""",
+                    (requested_at, reason, run_id),
+                )
+                return RunStatus.RUNNING.value
+            return status
+
+    def reset_failed_step(self, run_id: str, step_index: int) -> int | None:
+        with self.db.connect() as connection:
+            run = connection.execute("SELECT status FROM runs WHERE id = ?", (run_id,)).fetchone()
+            step = connection.execute(
+                "SELECT id, status FROM steps WHERE run_id = ? AND step_index = ?",
+                (run_id, step_index),
+            ).fetchone()
+            if run is None or step is None:
+                return None
+            if run["status"] in {RunStatus.QUEUED.value, RunStatus.RUNNING.value}:
+                return -1
+            if step["status"] != StepStatus.FAILED.value:
+                return -2
+            next_attempt = connection.execute(
+                """SELECT COALESCE(MAX(attempt_number), 0) + 1
+                FROM generation_attempts WHERE step_id = ?""",
+                (step["id"],),
+            ).fetchone()[0]
+            connection.execute(
+                """UPDATE steps SET status = 'queued', output_artifact_id = NULL,
+                latency_ms = NULL, error_code = NULL, error_message = NULL,
+                started_at = NULL, completed_at = NULL WHERE id = ? AND status = 'failed'""",
+                (step["id"],),
+            )
+            connection.execute(
+                """UPDATE runs SET status = 'queued', completed_at = NULL,
+                stop_requested_at = NULL, stop_reason = NULL, stopped_at = NULL
+                WHERE id = ?""",
+                (run_id,),
+            )
+            return int(next_attempt)
+
     def delete(self, run_id: str) -> bool:
         return self.db.execute_rowcount("DELETE FROM runs WHERE id = ?", (run_id,)) == 1
 
     def recover_interrupted(self) -> int:
         interrupted_at = now_iso()
+        self.db.execute(
+            """UPDATE generation_attempts SET status = 'failed', error_code = 'interrupted',
+            error_message = 'Provider attempt was interrupted by an application restart.',
+            completed_at = ? WHERE status IN ('running', 'retrying')""",
+            (interrupted_at,),
+        )
         self.db.execute(
             """UPDATE steps SET status = 'failed', error_code = 'interrupted',
             error_message = 'Generation was interrupted by an application restart.',

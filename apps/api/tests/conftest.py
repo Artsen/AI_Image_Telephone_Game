@@ -23,6 +23,9 @@ class InlineRunner:
     def shutdown(self) -> None:
         pass
 
+    def is_active(self, run_id: str) -> bool:
+        return False
+
 
 def image_bytes(image_format: str = "PNG") -> bytes:
     stream = io.BytesIO()

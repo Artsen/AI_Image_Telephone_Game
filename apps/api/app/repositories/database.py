@@ -10,14 +10,32 @@ CREATE TABLE IF NOT EXISTS runs (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL, source_file_name TEXT NOT NULL,
  source_artifact_id TEXT NOT NULL, prompt TEXT NOT NULL, model TEXT NOT NULL,
  requested_iterations INTEGER NOT NULL, completed_iterations INTEGER NOT NULL,
- created_at TEXT NOT NULL, started_at TEXT, completed_at TEXT, total_latency_ms INTEGER
+ created_at TEXT NOT NULL, started_at TEXT, completed_at TEXT, total_latency_ms INTEGER,
+ resolved_model TEXT, size TEXT NOT NULL DEFAULT 'auto', quality TEXT NOT NULL DEFAULT 'medium',
+ output_format TEXT NOT NULL DEFAULT 'png', pricing_version TEXT,
+ estimated_cost_micro_usd INTEGER NOT NULL DEFAULT 0, estimated_budget_micro_usd INTEGER,
+ stop_requested_at TEXT, stop_reason TEXT, stopped_at TEXT
 );
 CREATE TABLE IF NOT EXISTS steps (
  id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
  step_index INTEGER NOT NULL, status TEXT NOT NULL, input_artifact_id TEXT NOT NULL,
  output_artifact_id TEXT, model TEXT NOT NULL, prompt_snapshot TEXT NOT NULL,
  latency_ms INTEGER, retry_count INTEGER NOT NULL, error_code TEXT, error_message TEXT,
- created_at TEXT NOT NULL, started_at TEXT, completed_at TEXT
+ created_at TEXT NOT NULL, started_at TEXT, completed_at TEXT,
+ resolved_model TEXT, size TEXT NOT NULL DEFAULT 'auto', quality TEXT NOT NULL DEFAULT 'medium',
+ output_format TEXT NOT NULL DEFAULT 'png', provider_request_id TEXT,
+ input_text_tokens INTEGER, cached_input_text_tokens INTEGER, input_image_tokens INTEGER,
+ cached_input_image_tokens INTEGER, output_image_tokens INTEGER, total_tokens INTEGER,
+ estimated_cost_micro_usd INTEGER, cost_basis TEXT, pricing_version TEXT,
+ cost_complete INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS generation_attempts (
+ id TEXT PRIMARY KEY, step_id TEXT NOT NULL REFERENCES steps(id) ON DELETE CASCADE,
+ attempt_number INTEGER NOT NULL, status TEXT NOT NULL, started_at TEXT NOT NULL,
+ completed_at TEXT, latency_ms INTEGER, provider_request_id TEXT,
+ provider_status_code INTEGER, error_code TEXT, error_message TEXT,
+ retry_delay_ms INTEGER, retry_reason TEXT,
+ UNIQUE(step_id, attempt_number)
 );
 CREATE TABLE IF NOT EXISTS artifacts (
  id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -28,7 +46,40 @@ CREATE TABLE IF NOT EXISTS artifacts (
 CREATE INDEX IF NOT EXISTS idx_runs_created_at ON runs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_steps_run_id ON steps(run_id);
 CREATE INDEX IF NOT EXISTS idx_artifacts_run_id ON artifacts(run_id);
+CREATE INDEX IF NOT EXISTS idx_attempts_step_id ON generation_attempts(step_id, attempt_number);
 """
+
+RUN_MIGRATIONS = {
+    "resolved_model": "TEXT",
+    "size": "TEXT NOT NULL DEFAULT 'auto'",
+    "quality": "TEXT NOT NULL DEFAULT 'medium'",
+    "output_format": "TEXT NOT NULL DEFAULT 'png'",
+    "pricing_version": "TEXT",
+    "estimated_cost_micro_usd": "INTEGER NOT NULL DEFAULT 0",
+    "estimated_budget_micro_usd": "INTEGER",
+    "stop_requested_at": "TEXT",
+    "stop_reason": "TEXT",
+    "stopped_at": "TEXT",
+}
+
+STEP_MIGRATIONS = {
+    "started_at": "TEXT",
+    "resolved_model": "TEXT",
+    "size": "TEXT NOT NULL DEFAULT 'auto'",
+    "quality": "TEXT NOT NULL DEFAULT 'medium'",
+    "output_format": "TEXT NOT NULL DEFAULT 'png'",
+    "provider_request_id": "TEXT",
+    "input_text_tokens": "INTEGER",
+    "cached_input_text_tokens": "INTEGER",
+    "input_image_tokens": "INTEGER",
+    "cached_input_image_tokens": "INTEGER",
+    "output_image_tokens": "INTEGER",
+    "total_tokens": "INTEGER",
+    "estimated_cost_micro_usd": "INTEGER",
+    "cost_basis": "TEXT",
+    "pricing_version": "TEXT",
+    "cost_complete": "INTEGER NOT NULL DEFAULT 0",
+}
 
 
 class DatabaseError(RuntimeError):
@@ -50,13 +101,21 @@ class Database:
     def initialize(self) -> None:
         with self.connect() as connection:
             connection.executescript(SCHEMA)
-            columns = {
-                row["name"] for row in connection.execute("PRAGMA table_info(steps)").fetchall()
-            }
-            if "started_at" not in columns:
-                connection.execute("ALTER TABLE steps ADD COLUMN started_at TEXT")
+            self._add_columns(connection, "runs", RUN_MIGRATIONS)
+            self._add_columns(connection, "steps", STEP_MIGRATIONS)
             connection.execute("UPDATE runs SET status = 'draft' WHERE status = 'pending'")
             connection.execute("UPDATE steps SET status = 'queued' WHERE status = 'pending'")
+
+    @staticmethod
+    def _add_columns(
+        connection: sqlite3.Connection, table: str, migrations: dict[str, str]
+    ) -> None:
+        columns = {
+            row["name"] for row in connection.execute(f"PRAGMA table_info({table})").fetchall()
+        }
+        for name, declaration in migrations.items():
+            if name not in columns:
+                connection.execute(f"ALTER TABLE {table} ADD COLUMN {name} {declaration}")
 
     def ready(self) -> bool:
         try:

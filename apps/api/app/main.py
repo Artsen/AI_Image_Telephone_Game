@@ -11,11 +11,13 @@ from typing import Annotated
 from fastapi import FastAPI, File, Form, Header, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from app.config import Settings
 from app.domain.models import (
     ContinueRunRequest,
+    CostEstimate,
+    CostEstimateRequest,
     DeleteRunResponse,
     ErrorDetail,
     ErrorResponse,
@@ -25,8 +27,11 @@ from app.domain.models import (
     Run,
     RunStatus,
     RunStatusResponse,
+    RunTelemetry,
     RuntimeConfiguration,
     Step,
+    StopRunResponse,
+    TelemetryExport,
     ToolManifest,
 )
 from app.repositories.database import Database, DatabaseError
@@ -35,7 +40,9 @@ from app.services.errors import AppError, public_error
 from app.services.generation import GenerationService
 from app.services.jobs import RunJobRunner
 from app.services.openai_adapter import MODELS, MockImageAdapter, OpenAIImageAdapter
+from app.services.pricing import PricingService
 from app.services.storage import MEDIA_TYPES, StorageService
+from app.services.telemetry import TelemetryService
 
 VERSION = "2.1.0-alpha.1"
 
@@ -51,11 +58,19 @@ def create_app(
     database = Database(data_root / "image-telephone.sqlite3")
     repository = RunRepository(database)
     provider = adapter or (
-        MockImageAdapter(runtime.image_telephone_mock_delay_ms)
+        MockImageAdapter(
+            runtime.image_telephone_mock_delay_ms,
+            runtime.image_telephone_mock_transient_failures,
+            runtime.image_telephone_mock_permanent_failure,
+        )
         if runtime.image_telephone_mock_generation
         else OpenAIImageAdapter()
     )
-    service = GenerationService(repository, storage, provider, runtime.openai_api_key)  # type: ignore[arg-type]
+    pricing = PricingService()
+    telemetry = TelemetryService()
+    service = GenerationService(  # type: ignore[arg-type]
+        repository, storage, provider, runtime.openai_api_key, pricing
+    )
     repository.recover_interrupted()
     job_runner = (
         runner_factory(service.execute) if runner_factory else RunJobRunner(service.execute)
@@ -83,6 +98,7 @@ def create_app(
         service,
         job_runner,
     )
+    app.state.pricing_service, app.state.telemetry_service = pricing, telemetry
 
     @app.exception_handler(AppError)
     async def app_error_handler(request: Request, error: AppError) -> JSONResponse:
@@ -180,8 +196,13 @@ def create_app(
                 "image.upload",
                 "image.generate",
                 "job.progress",
+                "job.cancel",
+                "job.retry",
                 "history",
-                "telemetry",
+                "telemetry.usage",
+                "telemetry.cost",
+                "telemetry.export",
+                "budget.estimate",
                 "artifact.download",
             ],
             apiVersion="v1",
@@ -204,6 +225,12 @@ def create_app(
     @app.get("/api/runs", response_model=list[Run])
     def list_runs() -> list[Run]:
         return repository.list()
+
+    @app.post("/api/cost-estimates", response_model=CostEstimate)
+    def cost_estimate(request: CostEstimateRequest) -> CostEstimate:
+        return pricing.estimate(
+            request.model_copy(update={"mock": runtime.image_telephone_mock_generation})
+        )
 
     @app.get("/api/runs/{run_id}", response_model=Run)
     def get_run(run_id: str) -> Run:
@@ -252,6 +279,12 @@ def create_app(
         prompt: Annotated[str, Form()],
         model: Annotated[str, Form()],
         iterations: Annotated[int, Form(ge=1, le=50)],
+        size: Annotated[str, Form()] = "auto",
+        quality: Annotated[str, Form()] = "medium",
+        output_format: Annotated[str, Form(alias="outputFormat")] = "png",
+        estimated_budget_micro_usd: Annotated[
+            int | None, Form(alias="estimatedBudgetMicroUsd", ge=0)
+        ] = None,
     ) -> Run:
         return service.create_draft(
             image.file,
@@ -261,6 +294,10 @@ def create_app(
             prompt,
             model,
             iterations,
+            size,
+            quality,
+            output_format,
+            estimated_budget_micro_usd,
         )
 
     @app.post("/api/runs/{run_id}/start", response_model=Run, status_code=202)
@@ -280,11 +317,53 @@ def create_app(
         x_openai_api_key: Annotated[str | None, Header()] = None,
     ) -> Run:
         queued, api_key = service.queue_continuation(
-            run_id, request.additionalIterations, x_openai_api_key
+            run_id,
+            request.additionalIterations,
+            x_openai_api_key,
+            request.estimatedBudgetMicroUsd,
+            request.removeBudget,
         )
         if not job_runner.submit(run_id, api_key):  # type: ignore[attr-defined]
             raise public_error("run_active", "This run already has an active worker.")
         return queued
+
+    @app.post("/api/runs/{run_id}/stop", response_model=StopRunResponse)
+    def stop_run(run_id: str) -> StopRunResponse:
+        return service.stop(run_id)
+
+    @app.post("/api/runs/{run_id}/steps/{step_index}/retry", status_code=202)
+    def retry_step(
+        run_id: str,
+        step_index: int,
+        x_openai_api_key: Annotated[str | None, Header()] = None,
+    ):
+        if job_runner.is_active(run_id):  # type: ignore[attr-defined]
+            raise public_error("run_active", "This run still has an active worker.")
+        response, api_key = service.queue_retry(run_id, step_index, x_openai_api_key)
+        if not job_runner.submit(run_id, api_key):  # type: ignore[attr-defined]
+            raise public_error("run_active", "This run already has an active worker.")
+        return response
+
+    @app.get("/api/runs/{run_id}/telemetry", response_model=RunTelemetry)
+    def get_telemetry(run_id: str) -> RunTelemetry:
+        return telemetry.build(get_run(run_id))
+
+    @app.get("/api/runs/{run_id}/telemetry.json", response_model=TelemetryExport)
+    def export_telemetry_json(run_id: str) -> Response:
+        payload = telemetry.export(get_run(run_id))
+        return Response(
+            payload.model_dump_json(indent=2),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{run_id}-telemetry.json"'},
+        )
+
+    @app.get("/api/runs/{run_id}/telemetry.csv")
+    def export_telemetry_csv(run_id: str) -> Response:
+        return Response(
+            telemetry.csv(get_run(run_id)),
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{run_id}-telemetry.csv"'},
+        )
 
     @app.delete("/api/runs/{run_id}", response_model=DeleteRunResponse)
     def delete_run(run_id: str) -> DeleteRunResponse:

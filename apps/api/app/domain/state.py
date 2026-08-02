@@ -13,7 +13,7 @@ STEP_TRANSITIONS: dict[StepStatus, set[StepStatus]] = {
     StepStatus.QUEUED: {StepStatus.RUNNING, StepStatus.CANCELED, StepStatus.FAILED},
     StepStatus.RUNNING: {StepStatus.COMPLETED, StepStatus.FAILED, StepStatus.CANCELED},
     StepStatus.COMPLETED: set(),
-    StepStatus.FAILED: set(),
+    StepStatus.FAILED: {StepStatus.QUEUED},
     StepStatus.CANCELED: set(),
 }
 
