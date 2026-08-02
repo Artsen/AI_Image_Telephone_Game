@@ -1,9 +1,7 @@
 # Persistence and privacy
 
-Image Telephone is local-first, not offline-only. Source and generated files are stored below `data`, while SQLite stores run, step, artifact, and telemetry metadata. Images submitted for generation are sent to OpenAI and are subject to the configured OpenAI account and API data controls.
+SQLite stores run settings, logical steps, safe provider attempt status, request IDs, optional provider-reported token counts, versioned estimated costs, budgets, and cooperative stop state. Initialization adds missing columns and tables in place. Historical pricing and usage remain null rather than being fabricated.
 
-Managed storage uses generated artifact IDs under `sources`, `generated`, and `temporary`. User filenames are display metadata only. Root-confined path resolution prevents traversal, and API responses expose content URLs instead of absolute paths.
+API keys are accepted from the environment or a transient request header. They are never written to SQLite, artifacts, telemetry exports, logs, browser storage, or API responses. Provider response bodies and authorization headers are not retained. Managed artifact paths stay private to the repository/storage boundary; public contracts expose IDs and controlled URLs.
 
-`OPENAI_API_KEY` may be supplied through the environment. A browser-entered key is held in React memory, sent in the start or continue request header, held only by the active process-local job, and discarded. It is not stored in localStorage, sessionStorage, SQLite, artifact metadata, responses, or application logs.
-
-The browser stores only the theme in localStorage and the active run ID in sessionStorage. Run deletion first moves exclusively owned files into a root-confined quarantine, cascades SQLite metadata, then removes the quarantine. Missing files do not block metadata cleanup; a safe `cleanupPending` response preserves a failed quarantine for later reconciliation.
+On restart, running attempts and steps are marked interrupted. A persisted stop request resolves to canceled; other active runs resolve to failed. No paid work automatically resumes. Existing successful outputs, costs, usage, and attempts remain available for an explicit continuation or retry.

@@ -37,6 +37,8 @@ See [getting started](docs/getting-started.md), [architecture](docs/architecture
 
 ## Workflow
 
-Choose 1 to 50 iterations, watch outputs arrive in the live grid, and select any frame for preview and telemetry. Completed, failed, and canceled runs can append more steps from their latest successful output. Runs and all exclusively owned files can be deleted from the workspace or History.
+Choose 1 to 50 iterations, review the pricing estimate and optional estimated spending limit, then watch outputs arrive in the live grid. Each logical iteration records provider attempts, safe request IDs, usage when OpenAI returns it, and a versioned estimated cost. Active sequences can stop after the current image; failed iterations can retry from their saved input; terminal runs can add more steps.
 
-Branching, comparisons, export packages, cost tracking, cancellation controls, and advanced history tools remain deferred.
+Telemetry is exportable as JSON or one-row-per-attempt CSV. Cost values are estimates based on recorded usage and the app's pricing catalog. Your OpenAI invoice is the billing source of truth.
+
+Branching, comparisons, perceptual drift analysis, and media export packages remain deferred.
