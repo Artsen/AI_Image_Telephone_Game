@@ -8,6 +8,7 @@ from app.domain.models import (
     AttemptStatus,
     CostBasis,
     GenerationAttempt,
+    LineageRun,
     Run,
     RunStatus,
     Step,
@@ -160,6 +161,14 @@ class RunRepository:
             status=RunStatus(row["status"]),
             sourceFileName=row["source_file_name"],
             sourceArtifactId=row["source_artifact_id"],
+            lineageId=row["lineage_id"],
+            parentRunId=row["parent_run_id"],
+            branchSourceArtifactId=row["branch_source_artifact_id"],
+            branchSourceRunIdSnapshot=row["branch_source_run_id_snapshot"],
+            branchSourceRunNameSnapshot=row["branch_source_run_name_snapshot"],
+            branchSourceStepIndex=row["branch_source_step_index"],
+            branchSourceFrameLabel=row["branch_source_frame_label"],
+            branchedAt=row["branched_at"],
             prompt=row["prompt"],
             model=row["model"],
             resolvedModel=row["resolved_model"],
@@ -195,6 +204,29 @@ class RunRepository:
     def artifact_path(self, artifact_id: str) -> tuple[Artifact, str] | None:
         row = self.db.query_one("SELECT * FROM artifacts WHERE id = ?", (artifact_id,))
         return (artifact_contract(row), row["storage_path"]) if row else None
+
+    def artifact_row(self, artifact_id: str) -> Row | None:
+        return self.db.query_one("SELECT * FROM artifacts WHERE id = ?", (artifact_id,))
+
+    def list_lineage(self, lineage_id: str) -> list[LineageRun]:
+        return [
+            LineageRun(
+                id=row["id"],
+                name=row["name"],
+                status=RunStatus(row["status"]),
+                lineageId=row["lineage_id"],
+                parentRunId=row["parent_run_id"],
+                branchSourceStepIndex=row["branch_source_step_index"],
+                branchSourceFrameLabel=row["branch_source_frame_label"],
+                branchSourceRunNameSnapshot=row["branch_source_run_name_snapshot"],
+                createdAt=row["created_at"],
+                completedIterations=row["completed_iterations"],
+                requestedIterations=row["requested_iterations"],
+            )
+            for row in self.db.query_all(
+                "SELECT * FROM runs WHERE lineage_id = ? ORDER BY created_at, id", (lineage_id,)
+            )
+        ]
 
     def artifact_paths_for_run(self, run_id: str) -> list[str]:
         return [
@@ -286,7 +318,29 @@ class RunRepository:
             return int(next_attempt)
 
     def delete(self, run_id: str) -> bool:
-        return self.db.execute_rowcount("DELETE FROM runs WHERE id = ?", (run_id,)) == 1
+        with self.db.connect() as connection:
+            exists = connection.execute("SELECT 1 FROM runs WHERE id = ?", (run_id,)).fetchone()
+            if exists is None:
+                return False
+            artifact_ids = [
+                row[0]
+                for row in connection.execute(
+                    "SELECT id FROM artifacts WHERE run_id = ?", (run_id,)
+                ).fetchall()
+            ]
+            if artifact_ids:
+                placeholders = ",".join("?" for _ in artifact_ids)
+                connection.execute(
+                    f"DELETE FROM comparisons WHERE artifact_a_id IN ({placeholders}) "
+                    f"OR artifact_b_id IN ({placeholders})",
+                    (*artifact_ids, *artifact_ids),
+                )
+            connection.execute("DELETE FROM local_jobs WHERE run_id = ?", (run_id,))
+            connection.execute(
+                "UPDATE runs SET parent_run_id = NULL WHERE parent_run_id = ?", (run_id,)
+            )
+            connection.execute("DELETE FROM runs WHERE id = ?", (run_id,))
+            return True
 
     def recover_interrupted(self) -> int:
         interrupted_at = now_iso()
@@ -310,5 +364,14 @@ class RunRepository:
         return self.db.execute_rowcount(
             """UPDATE runs SET status = 'failed', completed_at = ?
             WHERE status IN ('queued', 'running') AND stop_requested_at IS NULL""",
+            (interrupted_at,),
+        )
+
+    def recover_local_jobs(self) -> int:
+        interrupted_at = now_iso()
+        return self.db.execute_rowcount(
+            """UPDATE local_jobs SET status = 'failed', completed_at = ?,
+            error_message = 'Local analysis was interrupted by an application restart.'
+            WHERE status IN ('queued', 'running')""",
             (interrupted_at,),
         )
