@@ -1,6 +1,6 @@
 # Image Telephone
 
-Image Telephone v2 is a local-first image replication workspace. It turns one PNG, JPEG, or WebP source into a sequential telephone run: every generated image becomes the next step's input, while artifacts and telemetry are saved in managed local storage and SQLite.
+Image Telephone v2 is a local-first image replication workspace. Start from a PNG, JPEG, or WebP upload or generate the first frame from a text prompt. Every result becomes the next edit input while artifacts, exact prompt/settings snapshots, costs, and telemetry are saved in managed local storage and SQLite.
 
 The original Streamlit prototype is preserved under [`legacy/streamlit`](legacy/streamlit) and at the `streamlit-v1` Git tag.
 

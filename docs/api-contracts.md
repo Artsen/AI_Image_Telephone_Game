@@ -1,5 +1,13 @@
 # API contracts
 
+## Origin-aware creation
+
+- `POST /api/runs/from-image` accepts multipart input and creates an `uploadedImage` draft.
+- `POST /api/runs/from-prompt` accepts `initialPrompt`, `iterationPrompt`, `iterations`, and `settings` and creates a `textPrompt` draft with nullable source fields.
+- `POST /api/runs` remains a deprecated alias for `/from-image` during the compatibility window.
+
+Settings contain model, quality, size mode/resolved size, optional dimensions, output format/compression, background, and moderation. Steps expose `operation`, nullable `inputArtifactId`, and the immutable settings snapshot. Sequence responses expose origin, first operation, source presence, generated count, and an explicit source or first-generated-frame drift baseline.
+
 All public JSON uses camelCase and UTC ISO 8601 timestamps. Frontend responses are parsed with strict Zod schemas; backend responses are modeled with Pydantic.
 
 | Method   | Path                                            | Purpose                                                |

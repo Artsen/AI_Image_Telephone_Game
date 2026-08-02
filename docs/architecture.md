@@ -1,5 +1,17 @@
 # Architecture
 
+## Run origins and operations
+
+Runs declare one `originType`: `uploadedImage`, `textPrompt`, or `branch`. Uploaded and branch runs own a source artifact; prompt runs intentionally have no source file or source artifact.
+
+Every logical step declares one immutable `operation` and settings snapshot. Uploaded and branch runs use `edit` for every step. A prompt run starts with `generate` using `initialPrompt`, then uses `edit` with the previous output and `iterationPrompt`. Retries reuse the saved step snapshot.
+
+`ImageGenerationSettings` is normalized against the model capability registry, stored on the run, and copied to each step. Provider dispatch, storage verification, telemetry, and UI controls consume the same contract.
+
+## v2.2 migration
+
+Startup adds origin, operation, prompt, and settings columns, then transactionally rebuilds `runs` and `steps` so source and input keys can be null. Existing roots become `uploadedImage`, branch-provenance runs become `branch`, existing steps become `edit`, and the prior prompt becomes `iterationPrompt`. IDs, artifacts, comparisons, jobs, and lineage are preserved. A foreign-key check completes the idempotent migration.
+
 ## System context
 
 ```mermaid
