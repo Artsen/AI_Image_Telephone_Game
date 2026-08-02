@@ -81,6 +81,7 @@ export const configSchema = z
     defaultModel: z.string(),
     models: z.array(modelSchema),
     apiKeyConfigured: z.boolean(),
+    mockGeneration: z.boolean(),
     maxUploadBytes: z.number().int(),
     supportedMediaTypes: z.array(z.string()),
   })

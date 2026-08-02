@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import os
 import shutil
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -98,7 +99,7 @@ class StorageService:
                 if not source.exists():
                     continue
                 target = quarantine / source.name
-                os.replace(source, target)
+                self._replace_with_retry(source, target)
                 staged.append((source, target))
         except OSError as error:
             self.restore_staged(staged)
@@ -106,6 +107,16 @@ class StorageService:
                 "storage_failure", "The run files could not be prepared for deletion."
             ) from error
         return staged
+
+    def _replace_with_retry(self, source: Path, target: Path) -> None:
+        for attempt in range(8):
+            try:
+                os.replace(source, target)
+                return
+            except PermissionError:
+                if attempt == 7:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
 
     def restore_staged(self, staged: list[tuple[Path, Path]]) -> None:
         for original, quarantined in reversed(staged):

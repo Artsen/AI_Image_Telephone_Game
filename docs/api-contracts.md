@@ -21,6 +21,8 @@ All public JSON uses camelCase and UTC ISO 8601 timestamps. Frontend responses a
 
 `POST /api/runs` accepts multipart fields `image`, `name`, `prompt`, `model`, and `iterations` (1-50). Start and continue accept an optional `X-OpenAI-API-Key`; it is never returned or persisted. Continue accepts only `{ "additionalIterations": number }` and resolves the latest successful input and next index server-side.
 
+`GET /api/config` exposes `mockGeneration` so clients can distinguish deterministic local copies from real OpenAI requests. Mock mode never requires or accepts a browser key through the workspace.
+
 Run statuses are `draft`, `queued`, `running`, `completed`, `failed`, and `canceled`. Step statuses are `queued`, `running`, `completed`, `failed`, and `canceled`. Active runs reject duplicate starts, continuation, and deletion with `409`.
 
 Errors use `{ "error": { "code", "message", "requestId", "details" } }`. Stable codes cover validation, unsupported images, missing keys, authentication, rate limits, timeouts, provider failures, storage, database, not found, and unknown failures. Stack traces and provider bodies are private.

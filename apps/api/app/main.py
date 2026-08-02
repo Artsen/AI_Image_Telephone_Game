@@ -196,6 +196,7 @@ def create_app(
             defaultModel=MODELS[0].id,
             models=MODELS,
             apiKeyConfigured=bool(runtime.openai_api_key),
+            mockGeneration=runtime.image_telephone_mock_generation,
             maxUploadBytes=runtime.max_upload_bytes,
             supportedMediaTypes=list(MEDIA_TYPES),
         )

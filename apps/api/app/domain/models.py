@@ -100,6 +100,7 @@ class RuntimeConfiguration(Contract):
     defaultModel: str
     models: list[ModelCapabilities]
     apiKeyConfigured: bool
+    mockGeneration: bool
     maxUploadBytes: int
     supportedMediaTypes: list[str]
 

@@ -130,15 +130,22 @@ export default function App() {
   const deleteRun = async (selected: Run) => {
     setBusy(true);
     setError(null);
+    const deletingCurrent = run?.id === selected.id;
+    setRuns((current) => current.filter((item) => item.id !== selected.id));
+    if (deletingCurrent) {
+      setRun(null);
+      sessionStorage.removeItem("image-telephone-run");
+      setView("history");
+    }
     try {
       await api.deleteRun(selected.id);
-      setRuns((current) => current.filter((item) => item.id !== selected.id));
-      if (run?.id === selected.id) {
-        setRun(null);
-        sessionStorage.removeItem("image-telephone-run");
-        setView("history");
-      }
     } catch (caught) {
+      setRuns((current) => upsert(current, selected));
+      if (deletingCurrent) {
+        setRun(selected);
+        sessionStorage.setItem("image-telephone-run", selected.id);
+        setView("workspace");
+      }
       setError(message(caught));
       throw caught;
     } finally {

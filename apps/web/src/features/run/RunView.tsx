@@ -103,7 +103,7 @@ export function RunView({
   const canContinue =
     terminalStatuses.has(run.status) &&
     !busy &&
-    (!!config?.apiKeyConfigured || !!temporaryKey);
+    (!!config?.apiKeyConfigured || !!config?.mockGeneration || !!temporaryKey);
 
   const confirmDeletion = async () => {
     setDeleting(true);
@@ -292,7 +292,7 @@ export function RunView({
                 }
               />
             </Field>
-            {!config?.apiKeyConfigured && (
+            {!config?.apiKeyConfigured && !config?.mockGeneration && (
               <Field label="Temporary OpenAI API key">
                 <div className="key-input">
                   <KeyRound size={17} />

@@ -46,6 +46,7 @@ def test_tool_manifest(client: TestClient) -> None:
 def test_model_configuration_does_not_expose_key(client: TestClient) -> None:
     text = client.get("/api/config").text
     assert '"defaultModel":"gpt-image-2"' in text
+    assert '"mockGeneration":true' in text
     assert "apiKey" not in text.replace("apiKeyConfigured", "")
 
 

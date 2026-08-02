@@ -92,6 +92,7 @@ const config = {
     },
   ],
   apiKeyConfigured: false,
+  mockGeneration: false,
   maxUploadBytes: 20 * 1024 * 1024,
   supportedMediaTypes: ["image/png"],
 };
@@ -139,6 +140,22 @@ describe("Image Telephone workspace", () => {
       "sk-test",
     );
     expect(start).toBeEnabled();
+  });
+
+  it("identifies mock mode and does not request an API key", async () => {
+    (fetch as ReturnType<typeof vi.fn>).mockImplementation(
+      async (input: RequestInfo | URL) =>
+        String(input).endsWith("/api/config")
+          ? Response.json({ ...config, mockGeneration: true })
+          : Response.json([]),
+    );
+    render(<App />);
+    expect(
+      await screen.findByText("Mock mode is active.", { exact: false }),
+    ).toBeVisible();
+    expect(
+      screen.queryByLabelText("Temporary OpenAI API key"),
+    ).not.toBeInTheDocument();
   });
 
   it("starts with the original and appends completed frames in order", async () => {

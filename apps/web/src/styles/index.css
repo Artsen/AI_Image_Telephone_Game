@@ -487,6 +487,11 @@ p {
   background: color-mix(in srgb, var(--danger) 9%, var(--surface));
   color: var(--text);
 }
+.notice-warning {
+  border-color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 9%, var(--surface));
+  color: var(--text);
+}
 .start-button {
   width: 100%;
   margin-top: 18px;

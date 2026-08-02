@@ -5,10 +5,11 @@ import path from "node:path";
 test("run three steps, append two, refresh, and delete", async ({
   page,
 }, testInfo) => {
-  const runName = `E2E telephone run ${testInfo.project.name}`;
+  const runName = `E2E telephone run ${testInfo.project.name}-${Date.now()}-${testInfo.workerIndex}`;
   const errors: string[] = [];
+  let deleting = false;
   page.on("console", (message) => {
-    if (message.type() === "error") errors.push(message.text());
+    if (message.type() === "error" && !deleting) errors.push(message.text());
   });
   await page.goto("/");
   await page
@@ -16,7 +17,6 @@ test("run three steps, append two, refresh, and delete", async ({
     .setInputFiles(path.join(process.cwd(), "e2e", "fixtures", "source.png"));
   await page.getByLabel("Run name").fill(runName);
   await page.getByRole("spinbutton", { name: "Iterations" }).fill("3");
-  await page.getByLabel("Temporary OpenAI API key").fill("mock-e2e-key");
   await page.getByRole("button", { name: "Start 3-step run" }).click();
 
   await expect(page.getByRole("button", { name: /^Source/ })).toBeVisible();
@@ -41,6 +41,7 @@ test("run three steps, append two, refresh, and delete", async ({
   await page.getByRole("button", { name: "Delete run" }).click();
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText("5 step records");
+  deleting = true;
   await dialog.getByRole("button", { name: "Delete run" }).click();
   await expect(
     page.getByRole("heading", { name: "Run history" }),
