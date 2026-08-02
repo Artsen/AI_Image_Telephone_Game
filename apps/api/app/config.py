@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     image_telephone_data_dir: Path = Path("data")
     image_telephone_mock_generation: bool = False
+    image_telephone_mock_delay_ms: int = 0
     image_telephone_api_host: str = "127.0.0.1"
     image_telephone_api_port: int = 8000
     image_telephone_web_host: str = "127.0.0.1"

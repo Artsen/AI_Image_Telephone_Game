@@ -15,10 +15,20 @@ class Contract(BaseModel):
 
 
 class RunStatus(StrEnum):
-    PENDING = "pending"
+    DRAFT = "draft"
+    QUEUED = "queued"
     RUNNING = "running"
     COMPLETED = "completed"
     FAILED = "failed"
+    CANCELED = "canceled"
+
+
+class StepStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELED = "canceled"
 
 
 class Artifact(Contract):
@@ -40,7 +50,7 @@ class Step(Contract):
     id: str
     runId: str
     index: int
-    status: RunStatus
+    status: StepStatus
     inputArtifactId: str
     outputArtifactId: str | None = None
     model: str
@@ -50,6 +60,7 @@ class Step(Contract):
     errorCode: str | None = None
     errorMessage: str | None = None
     createdAt: str
+    startedAt: str | None = None
     completedAt: str | None = None
 
 
@@ -89,6 +100,7 @@ class RuntimeConfiguration(Contract):
     defaultModel: str
     models: list[ModelCapabilities]
     apiKeyConfigured: bool
+    mockGeneration: bool
     maxUploadBytes: int
     supportedMediaTypes: list[str]
 
@@ -130,3 +142,24 @@ class ErrorDetail(Contract):
 
 class ErrorResponse(Contract):
     error: ErrorDetail
+
+
+class ContinueRunRequest(Contract):
+    additionalIterations: int = Field(ge=1, le=50)
+
+
+class RunStatusResponse(Contract):
+    runId: str
+    status: RunStatus
+    currentStep: int | None
+    requestedIterations: int
+    completedIterations: int
+    progressPercent: int
+    elapsedMs: int
+
+
+class DeleteRunResponse(Contract):
+    runId: str
+    deleted: bool
+    deletedFiles: int
+    cleanupPending: bool

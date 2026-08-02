@@ -1,10 +1,9 @@
 # Roadmap
 
-PR 2 should introduce an asynchronous multi-step job service, run polling, and the first timeline/filmstrip while preserving the current run, step, artifact, telemetry, and capability contracts.
+The core asynchronous multi-step workflow, polling boundary, continuation, progressive grid, and managed deletion are implemented in the second v2 slice.
 
 Deferred scope:
 
-- Multiple iterative steps
 - Pause and resume
 - Cancelation
 - Branching
@@ -13,4 +12,4 @@ Deferred scope:
 - Advanced comparison modes and drift metrics
 - Video, GIF, WebP, ZIP, CSV, and report exports
 - Advanced history filtering
-- Storage cleanup tools
+- Quarantine reconciliation tooling

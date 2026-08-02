@@ -2,10 +2,18 @@ import {
   FileImage,
   KeyRound,
   LockKeyhole,
+  Minus,
+  Plus,
   Sparkles,
   Upload,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import type { RuntimeConfig } from "@image-telephone/contracts";
 import {
   Button,
@@ -21,6 +29,7 @@ export interface Draft {
   prompt: string;
   model: string;
   key: string;
+  iterations: number;
 }
 export function PrepareView({
   draft,
@@ -31,7 +40,7 @@ export function PrepareView({
   onStart,
 }: {
   draft: Draft;
-  setDraft: (draft: Draft) => void;
+  setDraft: Dispatch<SetStateAction<Draft>>;
   config: RuntimeConfig | null;
   running: boolean;
   error: string | null;
@@ -53,17 +62,14 @@ export function PrepareView({
     !!draft.prompt.trim() &&
     !!draft.model &&
     !running &&
-    (!!config?.apiKeyConfigured || !!draft.key);
+    (!!config?.apiKeyConfigured || !!config?.mockGeneration || !!draft.key);
   return (
     <div className="page">
       <header className="page-header">
         <div>
           <p>New run</p>
-          <h1>Prepare one image edit</h1>
-          <span>
-            Set the source and replication intent for a single measured
-            generation.
-          </span>
+          <h1>Start an image telephone run</h1>
+          <span>Each generated image becomes the input for the next step.</span>
         </div>
       </header>
       {error && <Notice tone="error">{error}</Notice>}
@@ -83,11 +89,12 @@ export function PrepareView({
               hidden
               onChange={(event) => {
                 const file = event.target.files?.[0] ?? null;
-                setDraft({
-                  ...draft,
+                setDraft((current) => ({
+                  ...current,
                   file,
-                  name: draft.name || file?.name.replace(/\.[^.]+$/, "") || "",
-                });
+                  name:
+                    current.name || file?.name.replace(/\.[^.]+$/, "") || "",
+                }));
               }}
             />
             {preview ? (
@@ -112,7 +119,7 @@ export function PrepareView({
               <div>
                 <strong>{draft.file.name}</strong>
                 <span>
-                  {formatBytes(draft.file.size)} ·{" "}
+                  {formatBytes(draft.file.size)} /{" "}
                   {draft.file.type.replace("image/", "").toUpperCase()}
                 </span>
               </div>
@@ -128,7 +135,9 @@ export function PrepareView({
             <input
               value={draft.name}
               maxLength={100}
-              onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+              onChange={(e) =>
+                setDraft((current) => ({ ...current, name: e.target.value }))
+              }
             />
           </Field>
           <Field
@@ -139,13 +148,17 @@ export function PrepareView({
               rows={6}
               maxLength={2000}
               value={draft.prompt}
-              onChange={(e) => setDraft({ ...draft, prompt: e.target.value })}
+              onChange={(e) =>
+                setDraft((current) => ({ ...current, prompt: e.target.value }))
+              }
             />
           </Field>
           <Field label="Image model">
             <select
               value={draft.model}
-              onChange={(e) => setDraft({ ...draft, model: e.target.value })}
+              onChange={(e) =>
+                setDraft((current) => ({ ...current, model: e.target.value }))
+              }
             >
               {config?.models.map((model) => (
                 <option key={model.id} value={model.id}>
@@ -155,6 +168,55 @@ export function PrepareView({
               ))}
             </select>
           </Field>
+          <Field
+            label="Iterations"
+            hint="Choose 1 to 50 sequential generations."
+          >
+            <div className="stepper">
+              <button
+                type="button"
+                aria-label="Decrease iterations"
+                onClick={() =>
+                  setDraft((current) => ({
+                    ...current,
+                    iterations: Math.max(1, current.iterations - 1),
+                  }))
+                }
+                disabled={draft.iterations <= 1}
+              >
+                <Minus size={17} />
+              </button>
+              <input
+                aria-label="Iterations"
+                type="number"
+                min={1}
+                max={50}
+                value={draft.iterations}
+                onChange={(event) =>
+                  setDraft((current) => ({
+                    ...current,
+                    iterations: Math.min(
+                      50,
+                      Math.max(1, Number(event.target.value) || 1),
+                    ),
+                  }))
+                }
+              />
+              <button
+                type="button"
+                aria-label="Increase iterations"
+                onClick={() =>
+                  setDraft((current) => ({
+                    ...current,
+                    iterations: Math.min(50, current.iterations + 1),
+                  }))
+                }
+                disabled={draft.iterations >= 50}
+              >
+                <Plus size={17} />
+              </button>
+            </div>
+          </Field>
           {config?.models.find((model) => model.id === draft.model) && (
             <div className="capability-row">
               <span>Edit</span>
@@ -162,7 +224,13 @@ export function PrepareView({
               <span>PNG output</span>
             </div>
           )}
-          {!config?.apiKeyConfigured && (
+          {config?.mockGeneration && (
+            <Notice tone="warning">
+              Mock mode is active. Runs copy the previous frame without calling
+              OpenAI, and generation prompts are ignored.
+            </Notice>
+          )}
+          {!config?.apiKeyConfigured && !config?.mockGeneration && (
             <Field
               label="Temporary OpenAI API key"
               hint="Held in memory for this browser tab. Never saved or returned by the API."
@@ -174,23 +242,27 @@ export function PrepareView({
                   type="password"
                   autoComplete="off"
                   value={draft.key}
-                  onChange={(e) => setDraft({ ...draft, key: e.target.value })}
+                  onChange={(e) =>
+                    setDraft((current) => ({ ...current, key: e.target.value }))
+                  }
                   placeholder="sk-..."
                 />
               </div>
             </Field>
           )}
-          <Notice>
-            <LockKeyhole size={17} /> Files stay in managed local storage. The
-            source image is sent to OpenAI for processing.
-          </Notice>
+          {!config?.mockGeneration && (
+            <Notice>
+              <LockKeyhole size={17} /> Files stay in managed local storage. The
+              source image is sent to OpenAI for processing.
+            </Notice>
+          )}
           <Button
             onClick={onStart}
             disabled={!canStart}
             icon={<Sparkles size={18} />}
             className="start-button"
           >
-            {running ? "Generating image..." : "Start generation"}
+            {running ? "Starting run..." : `Start ${draft.iterations}-step run`}
           </Button>
         </Panel>
       </div>

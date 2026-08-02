@@ -3,7 +3,7 @@ from __future__ import annotations
 from sqlite3 import Row
 from typing import Any
 
-from app.domain.models import Artifact, Run, RunStatus, Step
+from app.domain.models import Artifact, Run, RunStatus, Step, StepStatus, now_iso
 
 from .database import Database
 
@@ -31,7 +31,7 @@ def step_contract(row: Row) -> Step:
         id=row["id"],
         runId=row["run_id"],
         index=row["step_index"],
-        status=RunStatus(row["status"]),
+        status=StepStatus(row["status"]),
         inputArtifactId=row["input_artifact_id"],
         outputArtifactId=row["output_artifact_id"],
         model=row["model"],
@@ -41,6 +41,7 @@ def step_contract(row: Row) -> Step:
         errorCode=row["error_code"],
         errorMessage=row["error_message"],
         createdAt=row["created_at"],
+        startedAt=row["started_at"],
         completedAt=row["completed_at"],
     )
 
@@ -61,6 +62,23 @@ class RunRepository:
         self.db.execute(
             f"UPDATE {table} SET {assignments} WHERE id = ?", (*values.values(), identifier)
         )
+
+    def transition(
+        self,
+        table: str,
+        identifier: str,
+        expected: set[str],
+        status: str,
+        values: dict[str, Any] | None = None,
+    ) -> bool:
+        updates = {"status": status, **(values or {})}
+        assignments = ", ".join(f"{key} = ?" for key in updates)
+        placeholders = ", ".join("?" for _ in expected)
+        count = self.db.execute_rowcount(
+            f"UPDATE {table} SET {assignments} WHERE id = ? AND status IN ({placeholders})",
+            (*updates.values(), identifier, *sorted(expected)),
+        )
+        return count == 1
 
     def get(self, run_id: str) -> Run | None:
         row = self.db.query_one("SELECT * FROM runs WHERE id = ?", (run_id,))
@@ -108,3 +126,35 @@ class RunRepository:
     def artifact_path(self, artifact_id: str) -> tuple[Artifact, str] | None:
         row = self.db.query_one("SELECT * FROM artifacts WHERE id = ?", (artifact_id,))
         return (artifact_contract(row), row["storage_path"]) if row else None
+
+    def artifact_paths_for_run(self, run_id: str) -> list[str]:
+        return [
+            row["storage_path"]
+            for row in self.db.query_all(
+                "SELECT storage_path FROM artifacts WHERE run_id = ?", (run_id,)
+            )
+        ]
+
+    def next_step_index(self, run_id: str) -> int:
+        row = self.db.query_one(
+            "SELECT COALESCE(MAX(step_index), 0) + 1 AS next_index FROM steps WHERE run_id = ?",
+            (run_id,),
+        )
+        return int(row["next_index"]) if row else 1
+
+    def delete(self, run_id: str) -> bool:
+        return self.db.execute_rowcount("DELETE FROM runs WHERE id = ?", (run_id,)) == 1
+
+    def recover_interrupted(self) -> int:
+        interrupted_at = now_iso()
+        self.db.execute(
+            """UPDATE steps SET status = 'failed', error_code = 'interrupted',
+            error_message = 'Generation was interrupted by an application restart.',
+            completed_at = ? WHERE status IN ('queued', 'running')""",
+            (interrupted_at,),
+        )
+        return self.db.execute_rowcount(
+            """UPDATE runs SET status = 'failed', completed_at = ?
+            WHERE status IN ('queued', 'running')""",
+            (interrupted_at,),
+        )

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import io
+import os
 import shutil
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -86,3 +88,47 @@ class StorageService:
             "image/png",
         )
         return self.store_generated(target.read_bytes(), media_type)
+
+    def stage_run_deletion(self, run_id: str, relative_paths: list[str]) -> list[tuple[Path, Path]]:
+        quarantine = self.resolve(f"temporary/deletions/{run_id}")
+        quarantine.mkdir(parents=True, exist_ok=True)
+        staged: list[tuple[Path, Path]] = []
+        try:
+            for relative_path in relative_paths:
+                source = self.resolve(relative_path)
+                if not source.exists():
+                    continue
+                target = quarantine / source.name
+                self._replace_with_retry(source, target)
+                staged.append((source, target))
+        except OSError as error:
+            self.restore_staged(staged)
+            raise public_error(
+                "storage_failure", "The run files could not be prepared for deletion."
+            ) from error
+        return staged
+
+    def _replace_with_retry(self, source: Path, target: Path) -> None:
+        for attempt in range(8):
+            try:
+                os.replace(source, target)
+                return
+            except PermissionError:
+                if attempt == 7:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+
+    def restore_staged(self, staged: list[tuple[Path, Path]]) -> None:
+        for original, quarantined in reversed(staged):
+            if quarantined.exists():
+                original.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(quarantined, original)
+
+    def finalize_staged(self, run_id: str) -> bool:
+        quarantine = self.resolve(f"temporary/deletions/{run_id}")
+        try:
+            if quarantine.exists():
+                shutil.rmtree(quarantine)
+            return True
+        except OSError:
+            return False

@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import importlib.util
 import uuid
+from collections.abc import Callable
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -12,36 +15,58 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from app.config import Settings
 from app.domain.models import (
+    ContinueRunRequest,
+    DeleteRunResponse,
     ErrorDetail,
     ErrorResponse,
     Health,
     Readiness,
     ReadinessCheck,
     Run,
+    RunStatus,
+    RunStatusResponse,
     RuntimeConfiguration,
+    Step,
     ToolManifest,
 )
 from app.repositories.database import Database, DatabaseError
 from app.repositories.runs import RunRepository
 from app.services.errors import AppError, public_error
 from app.services.generation import GenerationService
+from app.services.jobs import RunJobRunner
 from app.services.openai_adapter import MODELS, MockImageAdapter, OpenAIImageAdapter
 from app.services.storage import MEDIA_TYPES, StorageService
 
-VERSION = "2.0.0-alpha.1"
+VERSION = "2.1.0-alpha.1"
 
 
-def create_app(settings: Settings | None = None, adapter: object | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    adapter: object | None = None,
+    runner_factory: Callable[[Callable[[str, str], None]], object] | None = None,
+) -> FastAPI:
     runtime = settings or Settings()
     data_root = Path(runtime.image_telephone_data_dir).resolve()
     storage = StorageService(data_root, runtime.max_upload_bytes)
     database = Database(data_root / "image-telephone.sqlite3")
     repository = RunRepository(database)
     provider = adapter or (
-        MockImageAdapter() if runtime.image_telephone_mock_generation else OpenAIImageAdapter()
+        MockImageAdapter(runtime.image_telephone_mock_delay_ms)
+        if runtime.image_telephone_mock_generation
+        else OpenAIImageAdapter()
     )
     service = GenerationService(repository, storage, provider, runtime.openai_api_key)  # type: ignore[arg-type]
-    app = FastAPI(title="Image Telephone API", version=VERSION)
+    repository.recover_interrupted()
+    job_runner = (
+        runner_factory(service.execute) if runner_factory else RunJobRunner(service.execute)
+    )
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        yield
+        job_runner.shutdown()  # type: ignore[attr-defined]
+
+    app = FastAPI(title="Image Telephone API", version=VERSION, lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[
@@ -52,10 +77,11 @@ def create_app(settings: Settings | None = None, adapter: object | None = None) 
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    app.state.repository, app.state.storage, app.state.generation_service = (
+    app.state.repository, app.state.storage, app.state.generation_service, app.state.job_runner = (
         repository,
         storage,
         service,
+        job_runner,
     )
 
     @app.exception_handler(AppError)
@@ -170,6 +196,7 @@ def create_app(settings: Settings | None = None, adapter: object | None = None) 
             defaultModel=MODELS[0].id,
             models=MODELS,
             apiKeyConfigured=bool(runtime.openai_api_key),
+            mockGeneration=runtime.image_telephone_mock_generation,
             maxUploadBytes=runtime.max_upload_bytes,
             supportedMediaTypes=list(MEDIA_TYPES),
         )
@@ -185,23 +212,83 @@ def create_app(settings: Settings | None = None, adapter: object | None = None) 
             raise public_error("not_found", "The requested run was not found.")
         return run
 
+    @app.get("/api/runs/{run_id}/steps", response_model=list[Step])
+    def get_steps(run_id: str) -> list[Step]:
+        run = get_run(run_id)
+        return run.steps
+
+    @app.get("/api/runs/{run_id}/status", response_model=RunStatusResponse)
+    def get_run_status(run_id: str) -> RunStatusResponse:
+        run = get_run(run_id)
+        active_step = next(
+            (
+                step.index
+                for step in reversed(run.steps)
+                if step.status.value in {"queued", "running"}
+            ),
+            None,
+        )
+        current_step = active_step
+        if current_step is None and run.status in {RunStatus.QUEUED, RunStatus.RUNNING}:
+            current_step = run.completedIterations + 1
+        elapsed_ms = run.totalLatencyMs or 0
+        if run.startedAt and not run.completedAt:
+            started = datetime.fromisoformat(run.startedAt.replace("Z", "+00:00"))
+            elapsed_ms = round((datetime.now(UTC) - started).total_seconds() * 1000)
+        return RunStatusResponse(
+            runId=run.id,
+            status=run.status,
+            currentStep=current_step,
+            requestedIterations=run.requestedIterations,
+            completedIterations=run.completedIterations,
+            progressPercent=round((run.completedIterations / run.requestedIterations) * 100),
+            elapsedMs=max(0, elapsed_ms),
+        )
+
     @app.post("/api/runs", response_model=Run, status_code=201)
     def create_run(
         image: Annotated[UploadFile, File()],
         name: Annotated[str, Form()],
         prompt: Annotated[str, Form()],
         model: Annotated[str, Form()],
-        x_openai_api_key: Annotated[str | None, Header()] = None,
+        iterations: Annotated[int, Form(ge=1, le=50)],
     ) -> Run:
-        return service.create(
+        return service.create_draft(
             image.file,
             image.filename or "source",
             image.content_type or "",
             name,
             prompt,
             model,
-            x_openai_api_key,
+            iterations,
         )
+
+    @app.post("/api/runs/{run_id}/start", response_model=Run, status_code=202)
+    def start_run(
+        run_id: str,
+        x_openai_api_key: Annotated[str | None, Header()] = None,
+    ) -> Run:
+        queued, api_key = service.queue_start(run_id, x_openai_api_key)
+        if not job_runner.submit(run_id, api_key):  # type: ignore[attr-defined]
+            raise public_error("run_active", "This run already has an active worker.")
+        return queued
+
+    @app.post("/api/runs/{run_id}/continue", response_model=Run, status_code=202)
+    def continue_run(
+        run_id: str,
+        request: ContinueRunRequest,
+        x_openai_api_key: Annotated[str | None, Header()] = None,
+    ) -> Run:
+        queued, api_key = service.queue_continuation(
+            run_id, request.additionalIterations, x_openai_api_key
+        )
+        if not job_runner.submit(run_id, api_key):  # type: ignore[attr-defined]
+            raise public_error("run_active", "This run already has an active worker.")
+        return queued
+
+    @app.delete("/api/runs/{run_id}", response_model=DeleteRunResponse)
+    def delete_run(run_id: str) -> DeleteRunResponse:
+        return service.delete(run_id)
 
     def artifact_response(artifact_id: str, download: bool) -> FileResponse:
         result = repository.artifact_path(artifact_id)

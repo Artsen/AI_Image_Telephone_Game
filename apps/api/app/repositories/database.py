@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS steps (
  step_index INTEGER NOT NULL, status TEXT NOT NULL, input_artifact_id TEXT NOT NULL,
  output_artifact_id TEXT, model TEXT NOT NULL, prompt_snapshot TEXT NOT NULL,
  latency_ms INTEGER, retry_count INTEGER NOT NULL, error_code TEXT, error_message TEXT,
- created_at TEXT NOT NULL, completed_at TEXT
+ created_at TEXT NOT NULL, started_at TEXT, completed_at TEXT
 );
 CREATE TABLE IF NOT EXISTS artifacts (
  id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -50,6 +50,13 @@ class Database:
     def initialize(self) -> None:
         with self.connect() as connection:
             connection.executescript(SCHEMA)
+            columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(steps)").fetchall()
+            }
+            if "started_at" not in columns:
+                connection.execute("ALTER TABLE steps ADD COLUMN started_at TEXT")
+            connection.execute("UPDATE runs SET status = 'draft' WHERE status = 'pending'")
+            connection.execute("UPDATE steps SET status = 'queued' WHERE status = 'pending'")
 
     def ready(self) -> bool:
         try:
@@ -62,6 +69,14 @@ class Database:
         try:
             with self.connect() as connection:
                 connection.execute(sql, params)
+        except sqlite3.Error as error:
+            raise DatabaseError("SQLite write failed.") from error
+
+    def execute_rowcount(self, sql: str, params: tuple[Any, ...]) -> int:
+        try:
+            with self.connect() as connection:
+                cursor = connection.execute(sql, params)
+                return cursor.rowcount
         except sqlite3.Error as error:
             raise DatabaseError("SQLite write failed.") from error
 

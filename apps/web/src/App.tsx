@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Run, RuntimeConfig } from "@image-telephone/contracts";
 import { api } from "./api/client";
+import { PollingRunEvents } from "./api/run-events";
 import { AppShell, type View } from "./components/AppShell";
 import { HistoryView } from "./features/history/HistoryView";
 import { PrepareView, type Draft } from "./features/prepare/PrepareView";
@@ -14,25 +15,32 @@ const initialDraft: Draft = {
   prompt: defaultPrompt,
   model: "",
   key: "",
+  iterations: 5,
 };
+const activeStatuses = new Set(["queued", "running"]);
 
 export default function App() {
-  const [view, setView] = useState<View>("new"),
-    [theme, setTheme] = useState<"dark" | "light">(() =>
-      localStorage.getItem("image-telephone-theme") === "light"
-        ? "light"
-        : "dark",
-    );
-  const [config, setConfig] = useState<RuntimeConfig | null>(null),
-    [runs, setRuns] = useState<Run[]>([]),
-    [run, setRun] = useState<Run | null>(null),
-    [draft, setDraft] = useState(initialDraft),
-    [running, setRunning] = useState(false),
-    [error, setError] = useState<string | null>(null);
+  const events = useMemo(() => new PollingRunEvents(api.run), []);
+  const [view, setView] = useState<View>("new");
+  const [theme, setTheme] = useState<"dark" | "light">(() =>
+    localStorage.getItem("image-telephone-theme") === "light"
+      ? "light"
+      : "dark",
+  );
+  const [config, setConfig] = useState<RuntimeConfig | null>(null);
+  const [runs, setRuns] = useState<Run[]>([]);
+  const [run, setRun] = useState<Run | null>(null);
+  const [draft, setDraft] = useState(initialDraft);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const activeRunId = run?.id;
+  const activeRunStatus = run?.status;
+
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem("image-telephone-theme", theme);
   }, [theme]);
+
   useEffect(() => {
     void Promise.all([api.config(), api.runs()])
       .then(([nextConfig, nextRuns]) => {
@@ -51,66 +59,156 @@ export default function App() {
       })
       .catch((caught) => setError(message(caught)));
   }, []);
+
+  useEffect(() => {
+    if (
+      !activeRunId ||
+      !activeRunStatus ||
+      !activeStatuses.has(activeRunStatus)
+    )
+      return;
+    return events.subscribe(
+      activeRunId,
+      (updated) => {
+        setRun(updated);
+        setRuns((current) => upsert(current, updated));
+      },
+      (caught) => setError(message(caught)),
+    );
+  }, [events, activeRunId, activeRunStatus]);
+
   const navigate = (next: View) => {
     setView(next);
-    if (next === "new") {
-      setError(null);
+    setError(null);
+    if (next === "history") {
+      void api
+        .runs()
+        .then(setRuns)
+        .catch((caught) => setError(message(caught)));
     }
   };
+
   const start = async () => {
     if (!draft.file) return;
-    setRunning(true);
+    setBusy(true);
     setError(null);
-    setView("workspace");
     const form = new FormData();
     form.set("image", draft.file);
     form.set("name", draft.name || "Untitled run");
     form.set("prompt", draft.prompt);
     form.set("model", draft.model);
+    form.set("iterations", String(draft.iterations));
     try {
-      const created = await api.createRun(form, draft.key);
-      setRun(created);
-      sessionStorage.setItem("image-telephone-run", created.id);
-      setRuns(await api.runs());
+      const created = await api.createRun(form);
+      const queued = await api.startRun(created.id, draft.key);
+      setRun(queued);
+      setRuns((current) => upsert(current, queued));
+      sessionStorage.setItem("image-telephone-run", queued.id);
+      setView("workspace");
     } catch (caught) {
       setError(message(caught));
-      setView("new");
     } finally {
-      setRunning(false);
+      setBusy(false);
     }
   };
+
+  const continueRun = async (additionalIterations: number, key: string) => {
+    if (!run) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const queued = await api.continueRun(run.id, additionalIterations, key);
+      setRun(queued);
+      setRuns((current) => upsert(current, queued));
+    } catch (caught) {
+      setError(message(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteRun = async (selected: Run) => {
+    setBusy(true);
+    setError(null);
+    const deletingCurrent = run?.id === selected.id;
+    setRuns((current) => current.filter((item) => item.id !== selected.id));
+    if (deletingCurrent) {
+      setRun(null);
+      sessionStorage.removeItem("image-telephone-run");
+      setView("history");
+    }
+    try {
+      await api.deleteRun(selected.id);
+    } catch (caught) {
+      setRuns((current) => upsert(current, selected));
+      if (deletingCurrent) {
+        setRun(selected);
+        sessionStorage.setItem("image-telephone-run", selected.id);
+        setView("workspace");
+      }
+      setError(message(caught));
+      throw caught;
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const open = (selected: Run) => {
     setRun(selected);
+    setError(null);
     sessionStorage.setItem("image-telephone-run", selected.id);
     setView("workspace");
   };
+
   return (
     <AppShell
       view={view}
       onNavigate={navigate}
       theme={theme}
       onTheme={() => setTheme(theme === "dark" ? "light" : "dark")}
-      status={
-        view === "workspace" ? (running ? "running" : run?.status) : undefined
-      }
+      status={view === "workspace" ? run?.status : undefined}
     >
       {view === "new" ? (
         <PrepareView
           draft={draft}
           setDraft={setDraft}
           config={config}
-          running={running}
+          running={busy}
           error={error}
           onStart={() => void start()}
         />
       ) : view === "history" ? (
-        <HistoryView runs={runs} onOpen={open} />
+        <HistoryView
+          runs={runs}
+          busy={busy}
+          error={error}
+          onOpen={open}
+          onDelete={deleteRun}
+        />
       ) : (
-        <RunView run={run} running={running} onNew={() => navigate("new")} />
+        <RunView
+          run={run}
+          config={config}
+          temporaryKey={draft.key}
+          busy={busy}
+          error={error}
+          onTemporaryKey={(key) => setDraft((value) => ({ ...value, key }))}
+          onContinue={continueRun}
+          onDelete={deleteRun}
+          onNew={() => navigate("new")}
+          onHistory={() => navigate("history")}
+        />
       )}
     </AppShell>
   );
 }
+
+function upsert(runs: Run[], run: Run) {
+  return [run, ...runs.filter((item) => item.id !== run.id)].sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt),
+  );
+}
+
 function message(error: unknown) {
   return error instanceof Error ? error.message : "Something went wrong.";
 }

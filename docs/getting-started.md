@@ -19,4 +19,4 @@ Configure `OPENAI_API_KEY` in `.env`, or leave it blank and enter a temporary ke
 
 `npm run dev:api` and `npm run dev:web` start services separately. The combined launcher forwards output and terminates both process trees on interruption.
 
-For deterministic local browser testing, set `IMAGE_TELEPHONE_MOCK_GENERATION=true`. This explicit provider mock copies fixture bytes as the simulated provider response and must not be used to represent a real successful OpenAI call.
+For deterministic local browser testing, set `IMAGE_TELEPHONE_MOCK_GENERATION=true`. The workspace displays a mock-mode warning, does not request a key, and copies each input as the simulated response. Prompts are ignored and no OpenAI request occurs in this mode.

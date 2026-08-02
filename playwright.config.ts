@@ -13,6 +13,7 @@ export default defineConfig({
       env: {
         ...process.env,
         IMAGE_TELEPHONE_MOCK_GENERATION: "true",
+        IMAGE_TELEPHONE_MOCK_DELAY_MS: "450",
         IMAGE_TELEPHONE_DATA_DIR: "./data/e2e",
       },
       reuseExistingServer: false,

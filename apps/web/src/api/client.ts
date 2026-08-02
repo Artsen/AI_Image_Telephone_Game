@@ -1,9 +1,11 @@
 import {
   configSchema,
+  deleteRunSchema,
   errorSchema,
   runListSchema,
   runSchema,
   type Run,
+  type DeleteRunResult,
   type RuntimeConfig,
 } from "@image-telephone/contracts";
 import { z } from "zod";
@@ -31,13 +33,41 @@ export const api = {
     parse(await fetch("/api/runs"), runListSchema),
   run: async (id: string): Promise<Run> =>
     parse(await fetch(`/api/runs/${id}`), runSchema),
-  createRun: async (form: FormData, key: string): Promise<Run> =>
+  createRun: async (form: FormData): Promise<Run> =>
     parse(
       await fetch("/api/runs", {
         method: "POST",
         body: form,
+      }),
+      runSchema,
+    ),
+  startRun: async (id: string, key: string): Promise<Run> =>
+    parse(
+      await fetch(`/api/runs/${id}/start`, {
+        method: "POST",
         headers: key ? { "X-OpenAI-API-Key": key } : undefined,
       }),
       runSchema,
+    ),
+  continueRun: async (
+    id: string,
+    additionalIterations: number,
+    key: string,
+  ): Promise<Run> =>
+    parse(
+      await fetch(`/api/runs/${id}/continue`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(key ? { "X-OpenAI-API-Key": key } : {}),
+        },
+        body: JSON.stringify({ additionalIterations }),
+      }),
+      runSchema,
+    ),
+  deleteRun: async (id: string): Promise<DeleteRunResult> =>
+    parse(
+      await fetch(`/api/runs/${id}`, { method: "DELETE" }),
+      deleteRunSchema,
     ),
 };

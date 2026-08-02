@@ -25,15 +25,21 @@ sequenceDiagram
   participant D as SQLite
   participant F as Managed storage
   participant O as OpenAI adapter
-  W->>A: POST /api/runs (image, fields, optional key)
-  A->>S: Create one-step run
+  W->>A: POST /api/runs (image, fields, iterations)
+  A->>S: Create draft run
   S->>F: Validate and store source
-  S->>D: Insert run, source artifact, running step
-  S->>O: Edit image using model capabilities
-  O-->>S: Image bytes and retry count
-  S->>F: Store generated artifact
-  S->>D: Complete step and run with telemetry
-  S-->>W: Validated run details
+  S->>D: Insert draft and source artifact
+  W->>A: POST /api/runs/{id}/start (optional key)
+  A-->>W: 202 queued
+  A->>S: Submit background job
+  loop Until requested count or failure
+    S->>O: Edit latest successful artifact
+    O-->>S: Image bytes and retry count
+    S->>F: Store generated artifact
+    S->>D: Complete step and update run counters
+    W->>A: Poll run through RunEvents interface
+    A-->>W: Current artifacts and progress
+  end
 ```
 
 Permanent provider failures mark the step and run failed. They never create a generated artifact or substitute the input.
@@ -48,7 +54,11 @@ erDiagram
   STEP }o--|| ARTIFACT : consumes
 ```
 
-A run currently requests exactly one iteration, but the one-to-many step relationship supports later timelines and branches. Artifacts store display metadata and an internal relative storage path; public responses expose generated IDs and API URLs only.
+A run owns an ordered sequence. Step 1 consumes the source; every later step consumes the previous successful output. Continuation appends to the same run and resolves its input on the backend. Artifacts store display metadata and an internal relative storage path; public responses expose IDs and API URLs only.
+
+## Recovery
+
+Workers are process-local and runs continue independently of browser navigation or refresh. On API startup, queued or running runs have no reliable surviving worker, so they and any active steps are marked `failed` with the safe `interrupted` code. Completed steps and artifacts remain intact and the run can continue from the latest success.
 
 ## Boundaries
 
