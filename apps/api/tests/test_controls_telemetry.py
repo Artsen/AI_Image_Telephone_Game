@@ -128,6 +128,47 @@ def test_budget_stops_before_next_provider_request(data_dir) -> None:
         assert adapter.calls == 1
 
 
+def test_continuation_rejects_budget_below_accumulated_estimate(data_dir) -> None:
+    adapter = CountingAdapter()
+    app = create_app(
+        Settings(image_telephone_data_dir=data_dir, openai_api_key="configured"),
+        adapter,
+        runner_factory=InlineRunner,
+    )
+    with TestClient(app) as client:
+        run = draft(client, 1)
+        client.post(f"/api/runs/{run['id']}/start")
+        response = client.post(
+            f"/api/runs/{run['id']}/continue",
+            json={
+                "additionalIterations": 1,
+                "estimatedBudgetMicroUsd": 1,
+                "removeBudget": False,
+            },
+        )
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "budget_below_spend"
+
+
+def test_mock_transient_failure_records_retry_and_zero_cost(data_dir) -> None:
+    app = create_app(
+        Settings(image_telephone_data_dir=data_dir),
+        MockImageAdapter(transient_failures=1),
+        runner_factory=InlineRunner,
+    )
+    with TestClient(app) as client:
+        run = draft(client, 1)
+        client.post(f"/api/runs/{run['id']}/start")
+        completed = client.get(f"/api/runs/{run['id']}").json()
+        assert completed["status"] == "completed"
+        assert completed["estimatedCostMicroUsd"] == 0
+        assert completed["steps"][0]["costBasis"] == "mock"
+        assert [attempt["status"] for attempt in completed["steps"][0]["attempts"]] == [
+            "retrying",
+            "succeeded",
+        ]
+
+
 def test_failed_logical_iteration_retries_same_step_and_exports(data_dir) -> None:
     adapter = CountingAdapter(fail_first=True)
     app = create_app(
@@ -194,3 +235,58 @@ def test_existing_database_migrates_without_losing_run_rows(tmp_path) -> None:
     assert row is not None
     assert row["size"] == "auto"
     assert row["pricing_version"] is None
+
+
+def test_restart_preserves_stop_request_and_marks_attempt_interrupted(data_dir) -> None:
+    settings = Settings(image_telephone_data_dir=data_dir, image_telephone_mock_generation=True)
+    first = create_app(settings, runner_factory=lambda execute: DeferredRunner())
+    with TestClient(first) as client:
+        run = draft(client, 1)
+        client.post(f"/api/runs/{run['id']}/start")
+        first.state.repository.update(
+            "runs",
+            run["id"],
+            {
+                "status": "running",
+                "stop_requested_at": "2026-08-02T12:00:00Z",
+                "stop_reason": "userRequested",
+            },
+        )
+        first.state.repository.insert(
+            "steps",
+            {
+                "id": "recover-step",
+                "run_id": run["id"],
+                "step_index": 1,
+                "status": "running",
+                "input_artifact_id": run["sourceArtifactId"],
+                "output_artifact_id": None,
+                "model": "gpt-image-2",
+                "prompt_snapshot": "prompt",
+                "latency_ms": None,
+                "retry_count": 0,
+                "error_code": None,
+                "error_message": None,
+                "created_at": "2026-08-02T12:00:00Z",
+                "started_at": "2026-08-02T12:00:00Z",
+                "completed_at": None,
+            },
+        )
+        first.state.repository.insert(
+            "generation_attempts",
+            {
+                "id": "recover-attempt",
+                "step_id": "recover-step",
+                "attempt_number": 1,
+                "status": "running",
+                "started_at": "2026-08-02T12:00:00Z",
+                "completed_at": None,
+            },
+        )
+    recovered = create_app(settings, runner_factory=InlineRunner)
+    with TestClient(recovered) as client:
+        run = client.get(f"/api/runs/{run['id']}").json()
+        assert run["status"] == "canceled"
+        assert run["stopReason"] == "userRequested"
+        assert run["steps"][0]["attempts"][0]["status"] == "failed"
+        assert run["steps"][0]["attempts"][0]["errorCode"] == "interrupted"

@@ -290,7 +290,16 @@ class GenerationService:
         existing = self.repository.step_row(run.id, step_index)
         if existing is not None and existing["status"] != StepStatus.QUEUED.value:
             raise public_error("step_conflict", "The next logical iteration is not ready.")
-        input_artifact = self._latest_successful_artifact(run)
+        input_artifact = (
+            next(
+                (item for item in run.artifacts if item.id == existing["input_artifact_id"]),
+                None,
+            )
+            if existing is not None
+            else self._latest_successful_artifact(run)
+        )
+        if input_artifact is None:
+            raise public_error("storage_failure", "The saved logical input is unavailable.")
         stored = self.repository.artifact_path(input_artifact.id)
         if stored is None:
             raise public_error("storage_failure", "The continuation input is unavailable.")
@@ -309,9 +318,22 @@ class GenerationService:
             {"started_at": started_at},
         ):
             raise public_error("step_conflict", "The logical iteration state changed.")
+        current = self._require_run(run.id)
+        if current.stopRequestedAt:
+            self.repository.transition(
+                "steps",
+                step_id,
+                {StepStatus.RUNNING.value},
+                StepStatus.CANCELED.value,
+                {"completed_at": now_iso()},
+            )
+            return
         started = time.monotonic()
         try:
-            result = self._call_adapter(run, step_id, stored[1], api_key)
+            step_row = self.repository.step_row(run.id, step_index)
+            if step_row is None:
+                raise public_error("step_conflict", "The logical iteration is unavailable.")
+            result = self._call_adapter(step_row, stored[1], api_key)
             generated = self.storage.store_generated(result.image_bytes)
             latency = round((time.monotonic() - started) * 1000)
             completed_at = now_iso()
@@ -396,9 +418,8 @@ class GenerationService:
                 },
             )
 
-    def _call_adapter(
-        self, run: Run, step_id: str, relative_path: str, api_key: str
-    ) -> GenerationResult:
+    def _call_adapter(self, step_row, relative_path: str, api_key: str) -> GenerationResult:
+        step_id = step_row["id"]
         first_attempt = self.repository.next_attempt_number(step_id)
 
         def record(event: AttemptEvent) -> None:
@@ -435,19 +456,22 @@ class GenerationService:
         if "on_attempt" in parameters:
             return self.adapter.edit(
                 self.storage.resolve(relative_path),
-                run.prompt,
-                run.model,
+                step_row["prompt_snapshot"],
+                step_row["model"],
                 api_key,
-                size=run.size,
-                quality=run.quality,
-                output_format=run.outputFormat,
+                size=step_row["size"],
+                quality=step_row["quality"],
+                output_format=step_row["output_format"],
                 on_attempt=record,
             )
         record(AttemptEvent(1, AttemptStatus.RUNNING, now_iso()))
         started = time.monotonic()
         try:
             result = self.adapter.edit(
-                self.storage.resolve(relative_path), run.prompt, run.model, api_key
+                self.storage.resolve(relative_path),
+                step_row["prompt_snapshot"],
+                step_row["model"],
+                api_key,
             )
             record(
                 AttemptEvent(
@@ -516,7 +540,7 @@ class GenerationService:
         if usage_cost is not None:
             return usage_cost, CostBasis.PROVIDER_USAGE, True
         minimum, maximum = self.pricing.output_range(pricing, run.size, run.quality)
-        return maximum, CostBasis.CATALOG_ESTIMATE, minimum == maximum
+        return maximum, CostBasis.CATALOG_ESTIMATE, False
 
     def _budget_admits(self, run: Run) -> bool:
         if run.estimatedBudgetMicroUsd is None or isinstance(self.adapter, MockImageAdapter):

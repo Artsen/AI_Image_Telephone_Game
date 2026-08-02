@@ -41,6 +41,31 @@ def test_tool_manifest(client: TestClient) -> None:
     manifest = client.get("/api/tool-manifest").json()
     assert manifest["id"] == "image-telephone"
     assert "artifact.download" in manifest["capabilities"]
+    assert {
+        "job.cancel",
+        "job.retry",
+        "telemetry.usage",
+        "telemetry.cost",
+        "telemetry.export",
+        "budget.estimate",
+    }.issubset(manifest["capabilities"])
+
+
+def test_cost_estimate_endpoint_uses_runtime_mock_mode(client: TestClient) -> None:
+    response = client.post(
+        "/api/cost-estimates",
+        json={
+            "model": "gpt-image-2",
+            "size": "1024x1024",
+            "quality": "high",
+            "iterations": 10,
+        },
+    )
+    assert response.status_code == 200
+    estimate = response.json()
+    assert estimate["estimateBasis"] == "mock"
+    assert estimate["maximumEstimateMicroUsd"] == 0
+    assert estimate["catalog"]["verifiedAt"] == "2026-08-02"
 
 
 def test_model_configuration_does_not_expose_key(client: TestClient) -> None:

@@ -302,8 +302,13 @@ class RunRepository:
             completed_at = ? WHERE status IN ('queued', 'running')""",
             (interrupted_at,),
         )
+        self.db.execute(
+            """UPDATE runs SET status = 'canceled', stopped_at = ?, completed_at = ?
+            WHERE status IN ('queued', 'running') AND stop_requested_at IS NOT NULL""",
+            (interrupted_at, interrupted_at),
+        )
         return self.db.execute_rowcount(
             """UPDATE runs SET status = 'failed', completed_at = ?
-            WHERE status IN ('queued', 'running')""",
+            WHERE status IN ('queued', 'running') AND stop_requested_at IS NULL""",
             (interrupted_at,),
         )
