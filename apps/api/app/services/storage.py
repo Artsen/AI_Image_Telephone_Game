@@ -56,7 +56,28 @@ class StorageService:
         return self._store_bytes(data, "sources", media_type)
 
     def store_generated(self, data: bytes, media_type: str = "image/png") -> StoredImage:
-        return self._store_bytes(data, "generated", media_type)
+        detected = self.detect_media_type(data)
+        if detected != media_type:
+            raise public_error(
+                "provider_service", "The provider returned a different image format than requested."
+            )
+        return self._store_bytes(data, "generated", detected)
+
+    @staticmethod
+    def detect_media_type(data: bytes) -> str:
+        try:
+            with Image.open(io.BytesIO(data)) as image:
+                image_format = (image.format or "").upper()
+        except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as error:
+            raise public_error(
+                "unsupported_image", "The generated file is not a valid image."
+            ) from error
+        detected = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}.get(
+            image_format
+        )
+        if detected is None:
+            raise public_error("unsupported_image", "The generated image format is unsupported.")
+        return detected
 
     def copy_as_source(self, source_path: str, media_type: str) -> StoredImage:
         """Create an independently owned source artifact inside managed storage."""

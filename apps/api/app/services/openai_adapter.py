@@ -12,23 +12,16 @@ import openai
 from openai import OpenAI
 from PIL import Image
 
-from app.domain.models import AttemptStatus, ModelCapabilities, UsageTelemetry, now_iso
+from app.domain.models import (
+    AttemptStatus,
+    GenerationOperation,
+    ImageGenerationSettings,
+    UsageTelemetry,
+    now_iso,
+)
 
+from .capabilities import MODELS
 from .errors import AppError, public_error
-
-MODELS = [
-    ModelCapabilities(
-        id="gpt-image-2",
-        label="GPT Image 2",
-        deprecated=False,
-        supportsEditing=True,
-        supportsMask=True,
-        supportsPartialImages=False,
-        supportedSizes=["auto", "1024x1024", "1024x1536", "1536x1024"],
-        supportedQualities=["auto", "low", "medium", "high"],
-        supportedFormats=["png", "jpeg", "webp"],
-    )
-]
 
 
 @dataclass(frozen=True)
@@ -39,6 +32,14 @@ class GenerationResult:
     resolved_model: str | None = None
     provider_created_at: int | None = None
     usage: UsageTelemetry = field(default_factory=UsageTelemetry)
+
+
+@dataclass(frozen=True)
+class ImageGenerationRequest:
+    operation: GenerationOperation
+    prompt: str
+    settings: ImageGenerationSettings
+    source: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -70,19 +71,16 @@ class OpenAIImageAdapter:
         self.max_attempts = max_attempts
         self.maximum_total_retry_delay_seconds = maximum_total_retry_delay_seconds
 
-    def edit(
+    def generate(
         self,
-        source: Path,
-        prompt: str,
-        model: str,
+        request: ImageGenerationRequest,
         api_key: str,
-        size: str = "auto",
-        quality: str = "medium",
-        output_format: str = "png",
         on_attempt: Callable[[AttemptEvent], None] | None = None,
     ) -> GenerationResult:
-        if model not in {item.id for item in MODELS}:
+        if request.settings.model not in {item.id for item in MODELS}:
             raise public_error("validation_error", "The selected image model is not supported.")
+        if request.operation is GenerationOperation.EDIT and request.source is None:
+            raise public_error("validation_error", "An input image is required for an edit.")
         client = self.client_factory(api_key)
         total_retry_delay = 0.0
         for attempt in range(self.max_attempts):
@@ -90,15 +88,23 @@ class OpenAIImageAdapter:
             started = time.monotonic()
             self._emit(on_attempt, AttemptEvent(number, AttemptStatus.RUNNING, now_iso()))
             try:
-                with source.open("rb") as image:
-                    response = client.images.edit(
-                        model=model,
-                        image=image,
-                        prompt=prompt,
-                        size=size,
-                        quality=quality,
-                        output_format=output_format,
-                    )  # type: ignore[attr-defined]
+                arguments = {
+                    "model": request.settings.model,
+                    "prompt": request.prompt,
+                    "size": request.settings.size,
+                    "quality": request.settings.quality,
+                    "output_format": request.settings.outputFormat,
+                    "background": request.settings.background,
+                }
+                if request.settings.outputCompression is not None:
+                    arguments["output_compression"] = request.settings.outputCompression
+                if request.operation is GenerationOperation.GENERATE:
+                    arguments["moderation"] = request.settings.moderation
+                    response = client.images.generate(**arguments)  # type: ignore[attr-defined]
+                else:
+                    assert request.source is not None
+                    with request.source.open("rb") as image:
+                        response = client.images.edit(image=image, **arguments)  # type: ignore[attr-defined]
                 encoded = response.data[0].b64_json
                 if not encoded:
                     raise public_error("provider_service", "OpenAI returned no generated image.")
@@ -147,7 +153,7 @@ class OpenAIImageAdapter:
                     error,
                 )
                 raise public_error(
-                    "validation_error", "OpenAI rejected the image edit request."
+                    "validation_error", "OpenAI rejected the image request."
                 ) from error
             except openai.RateLimitError as error:
                 if number >= self.max_attempts:
@@ -189,7 +195,7 @@ class OpenAIImageAdapter:
                     error,
                 )
                 raise public_error(
-                    "provider_service", "OpenAI could not complete the image edit."
+                    "provider_service", "OpenAI could not complete the image request."
                 ) from error
             except Exception as error:
                 self._emit_failure(
@@ -203,7 +209,32 @@ class OpenAIImageAdapter:
                 raise public_error(
                     "unknown_failure", "The image generation failed unexpectedly."
                 ) from error
-        raise public_error("provider_service", "OpenAI could not complete the image edit.")
+        raise public_error("provider_service", "OpenAI could not complete the image request.")
+
+    def edit(
+        self,
+        source: Path,
+        prompt: str,
+        model: str,
+        api_key: str,
+        size: str = "auto",
+        quality: str = "medium",
+        output_format: str = "png",
+        on_attempt: Callable[[AttemptEvent], None] | None = None,
+    ) -> GenerationResult:
+        """Deprecated compatibility wrapper for pre-v2.2 callers."""
+        from .capabilities import legacy_settings
+
+        return self.generate(
+            ImageGenerationRequest(
+                GenerationOperation.EDIT,
+                prompt,
+                legacy_settings(model, size, quality, output_format),
+                source,
+            ),
+            api_key,
+            on_attempt,
+        )
 
     def _retry_delay(self, error: Exception, attempt: int, elapsed: float) -> float:
         response = getattr(error, "response", None)
@@ -299,15 +330,10 @@ class MockImageAdapter:
         self.permanent_failure = permanent_failure
         self.calls = 0
 
-    def edit(
+    def generate(
         self,
-        source: Path,
-        prompt: str,
-        model: str,
+        request: ImageGenerationRequest,
         api_key: str,
-        size: str = "auto",
-        quality: str = "medium",
-        output_format: str = "png",
         on_attempt: Callable[[AttemptEvent], None] | None = None,
     ) -> GenerationResult:
         retry_count = 0
@@ -339,10 +365,69 @@ class MockImageAdapter:
                 continue
             break
         output = io.BytesIO()
-        with Image.open(source) as image:
-            image.convert("RGBA").save(output, "PNG")
+        if request.operation is GenerationOperation.EDIT:
+            if request.source is None:
+                raise public_error("validation_error", "An input image is required for an edit.")
+            with Image.open(request.source) as image:
+                rendered = image.convert("RGBA")
+                if request.settings.width and request.settings.height:
+                    scale = min(
+                        1.0,
+                        768 / max(request.settings.width, request.settings.height),
+                    )
+                    target = (
+                        max(16, int(request.settings.width * scale)),
+                        max(16, int(request.settings.height * scale)),
+                    )
+                    rendered = rendered.resize(target, Image.Resampling.LANCZOS)
+        else:
+            import hashlib
+
+            from PIL import ImageDraw
+
+            width, height = request.settings.width or 1024, request.settings.height or 1024
+            scale = min(1.0, 768 / max(width, height))
+            width, height = max(16, int(width * scale)), max(16, int(height * scale))
+            digest = hashlib.sha256(request.prompt.encode("utf-8")).digest()
+            rendered = Image.new("RGB", (width, height), tuple(digest[:3]))
+            draw = ImageDraw.Draw(rendered)
+            for index in range(0, 24, 3):
+                x = digest[index] / 255 * width
+                y = digest[index + 1] / 255 * height
+                radius = 12 + digest[index + 2] / 255 * min(width, height) / 4
+                color = tuple(digest[(index + offset + 3) % 32] for offset in range(3))
+                draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=color)
+        image_format = {"png": "PNG", "jpeg": "JPEG", "webp": "WEBP"}[request.settings.outputFormat]
+        if image_format == "JPEG":
+            rendered = rendered.convert("RGB")
+        save_args = {}
+        if request.settings.outputCompression is not None and image_format in {"JPEG", "WEBP"}:
+            save_args["quality"] = 100 - request.settings.outputCompression
+        rendered.save(output, image_format, **save_args)
         self._notify(on_attempt, attempt_number, AttemptStatus.SUCCEEDED, started)
         return GenerationResult(output.getvalue(), retry_count)
+
+    def edit(
+        self, source: Path, prompt: str, model: str, api_key: str, **kwargs
+    ) -> GenerationResult:
+        from .capabilities import legacy_settings
+
+        on_attempt = kwargs.pop("on_attempt", None)
+        return self.generate(
+            ImageGenerationRequest(
+                GenerationOperation.EDIT,
+                prompt,
+                legacy_settings(
+                    model,
+                    kwargs.pop("size", "auto"),
+                    kwargs.pop("quality", "medium"),
+                    kwargs.pop("output_format", "png"),
+                ),
+                source,
+            ),
+            api_key,
+            on_attempt,
+        )
 
     @staticmethod
     def _notify(
