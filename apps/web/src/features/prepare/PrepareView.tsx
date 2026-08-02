@@ -2,6 +2,8 @@ import {
   FileImage,
   KeyRound,
   LockKeyhole,
+  Minus,
+  Plus,
   Sparkles,
   Upload,
 } from "lucide-react";
@@ -21,6 +23,7 @@ export interface Draft {
   prompt: string;
   model: string;
   key: string;
+  iterations: number;
 }
 export function PrepareView({
   draft,
@@ -59,11 +62,8 @@ export function PrepareView({
       <header className="page-header">
         <div>
           <p>New run</p>
-          <h1>Prepare one image edit</h1>
-          <span>
-            Set the source and replication intent for a single measured
-            generation.
-          </span>
+          <h1>Start an image telephone run</h1>
+          <span>Each generated image becomes the input for the next step.</span>
         </div>
       </header>
       {error && <Notice tone="error">{error}</Notice>}
@@ -112,7 +112,7 @@ export function PrepareView({
               <div>
                 <strong>{draft.file.name}</strong>
                 <span>
-                  {formatBytes(draft.file.size)} ·{" "}
+                  {formatBytes(draft.file.size)} /{" "}
                   {draft.file.type.replace("image/", "").toUpperCase()}
                 </span>
               </div>
@@ -155,6 +155,55 @@ export function PrepareView({
               ))}
             </select>
           </Field>
+          <Field
+            label="Iterations"
+            hint="Choose 1 to 50 sequential generations."
+          >
+            <div className="stepper">
+              <button
+                type="button"
+                aria-label="Decrease iterations"
+                onClick={() =>
+                  setDraft({
+                    ...draft,
+                    iterations: Math.max(1, draft.iterations - 1),
+                  })
+                }
+                disabled={draft.iterations <= 1}
+              >
+                <Minus size={17} />
+              </button>
+              <input
+                aria-label="Iterations"
+                type="number"
+                min={1}
+                max={50}
+                value={draft.iterations}
+                onChange={(event) =>
+                  setDraft({
+                    ...draft,
+                    iterations: Math.min(
+                      50,
+                      Math.max(1, Number(event.target.value) || 1),
+                    ),
+                  })
+                }
+              />
+              <button
+                type="button"
+                aria-label="Increase iterations"
+                onClick={() =>
+                  setDraft({
+                    ...draft,
+                    iterations: Math.min(50, draft.iterations + 1),
+                  })
+                }
+                disabled={draft.iterations >= 50}
+              >
+                <Plus size={17} />
+              </button>
+            </div>
+          </Field>
           {config?.models.find((model) => model.id === draft.model) && (
             <div className="capability-row">
               <span>Edit</span>
@@ -190,7 +239,7 @@ export function PrepareView({
             icon={<Sparkles size={18} />}
             className="start-button"
           >
-            {running ? "Generating image..." : "Start generation"}
+            {running ? "Starting run..." : `Start ${draft.iterations}-step run`}
           </Button>
         </Panel>
       </div>

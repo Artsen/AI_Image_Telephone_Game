@@ -12,6 +12,18 @@ from app.main import create_app
 from app.services.openai_adapter import MockImageAdapter
 
 
+class InlineRunner:
+    def __init__(self, execute):
+        self.execute = execute
+
+    def submit(self, run_id: str, api_key: str) -> bool:
+        self.execute(run_id, api_key)
+        return True
+
+    def shutdown(self) -> None:
+        pass
+
+
 def image_bytes(image_format: str = "PNG") -> bytes:
     stream = io.BytesIO()
     Image.new("RGB", (8, 6), "#7c5cff").save(stream, format=image_format)
@@ -26,7 +38,7 @@ def data_dir(tmp_path: Path) -> Path:
 @pytest.fixture
 def app(data_dir: Path):
     settings = Settings(image_telephone_data_dir=data_dir, image_telephone_mock_generation=True)
-    return create_app(settings, MockImageAdapter())
+    return create_app(settings, MockImageAdapter(), runner_factory=InlineRunner)
 
 
 @pytest.fixture

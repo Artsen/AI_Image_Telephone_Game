@@ -1,6 +1,6 @@
 # Image Telephone
 
-Image Telephone v2 is a local-first image replication workspace. This foundation release accepts one PNG, JPEG, or WebP source, sends one edit through the official OpenAI Python SDK, saves both artifacts in managed local storage, and records run telemetry in SQLite.
+Image Telephone v2 is a local-first image replication workspace. It turns one PNG, JPEG, or WebP source into a sequential telephone run: every generated image becomes the next step's input, while artifacts and telemetry are saved in managed local storage and SQLite.
 
 The original Streamlit prototype is preserved under [`legacy/streamlit`](legacy/streamlit) and at the `streamlit-v1` Git tag.
 
@@ -35,6 +35,8 @@ npm run check
 
 See [getting started](docs/getting-started.md), [architecture](docs/architecture.md), [API contracts](docs/api-contracts.md), [privacy](docs/persistence-and-privacy.md), [testing](docs/testing.md), and the [roadmap](docs/roadmap.md).
 
-## Scope
+## Workflow
 
-This first v2 slice intentionally performs one generation step. Iterative telephone runs, branching, comparisons, export packages, cost tracking, and advanced history tools belong in later releases.
+Choose 1 to 50 iterations, watch outputs arrive in the live grid, and select any frame for preview and telemetry. Completed, failed, and canceled runs can append more steps from their latest successful output. Runs and all exclusively owned files can be deleted from the workspace or History.
+
+Branching, comparisons, export packages, cost tracking, cancellation controls, and advanced history tools remain deferred.

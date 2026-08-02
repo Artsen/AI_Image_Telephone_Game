@@ -21,7 +21,7 @@ export const stepSchema = z
     id: z.string(),
     runId: z.string(),
     index: z.number().int(),
-    status: z.enum(["pending", "running", "completed", "failed"]),
+    status: z.enum(["queued", "running", "completed", "failed", "canceled"]),
     inputArtifactId: z.string(),
     outputArtifactId: z.string().nullable(),
     model: z.string(),
@@ -31,6 +31,7 @@ export const stepSchema = z
     errorCode: z.string().nullable(),
     errorMessage: z.string().nullable(),
     createdAt: z.iso.datetime(),
+    startedAt: z.iso.datetime().nullable(),
     completedAt: z.iso.datetime().nullable(),
   })
   .strict();
@@ -38,7 +39,14 @@ export const runSchema = z
   .object({
     id: z.string(),
     name: z.string(),
-    status: z.enum(["pending", "running", "completed", "failed"]),
+    status: z.enum([
+      "draft",
+      "queued",
+      "running",
+      "completed",
+      "failed",
+      "canceled",
+    ]),
     sourceFileName: z.string(),
     sourceArtifactId: z.string(),
     prompt: z.string(),
@@ -93,6 +101,34 @@ export const errorSchema = z
   })
   .strict();
 export const runListSchema = z.array(runSchema);
+export const runStatusSchema = z
+  .object({
+    runId: z.string(),
+    status: z.enum([
+      "draft",
+      "queued",
+      "running",
+      "completed",
+      "failed",
+      "canceled",
+    ]),
+    currentStep: z.number().int().nullable(),
+    requestedIterations: z.number().int().positive(),
+    completedIterations: z.number().int().nonnegative(),
+    progressPercent: z.number().int().min(0).max(100),
+    elapsedMs: z.number().int().nonnegative(),
+  })
+  .strict();
+export const deleteRunSchema = z
+  .object({
+    runId: z.string(),
+    deleted: z.literal(true),
+    deletedFiles: z.number().int().nonnegative(),
+    cleanupPending: z.boolean(),
+  })
+  .strict();
 export type Artifact = z.infer<typeof artifactSchema>;
 export type Run = z.infer<typeof runSchema>;
 export type RuntimeConfig = z.infer<typeof configSchema>;
+export type RunStatusDetails = z.infer<typeof runStatusSchema>;
+export type DeleteRunResult = z.infer<typeof deleteRunSchema>;

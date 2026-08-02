@@ -17,6 +17,8 @@ ERROR_STATUS = {
     "storage_failure": 500,
     "database_failure": 500,
     "not_found": 404,
+    "run_active": 409,
+    "invalid_transition": 409,
     "unknown_failure": 500,
 }
 

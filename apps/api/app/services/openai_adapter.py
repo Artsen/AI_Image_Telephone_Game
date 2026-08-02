@@ -107,7 +107,12 @@ class OpenAIImageAdapter:
 
 
 class MockImageAdapter:
+    def __init__(self, delay_ms: int = 0) -> None:
+        self.delay_ms = delay_ms
+
     def edit(self, source: Path, prompt: str, model: str, api_key: str) -> GenerationResult:
+        if self.delay_ms:
+            time.sleep(self.delay_ms / 1000)
         output = io.BytesIO()
         with Image.open(source) as image:
             image.convert("RGBA").save(output, "PNG")
