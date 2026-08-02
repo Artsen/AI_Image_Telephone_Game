@@ -7,8 +7,10 @@ from typing import Any
 SCHEMA = """
 PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS runs (
- id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL, source_file_name TEXT NOT NULL,
- source_artifact_id TEXT NOT NULL, prompt TEXT NOT NULL, model TEXT NOT NULL,
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL, source_file_name TEXT,
+ source_artifact_id TEXT, origin_type TEXT NOT NULL DEFAULT 'uploadedImage',
+ prompt TEXT NOT NULL, initial_prompt TEXT, iteration_prompt TEXT NOT NULL DEFAULT '',
+ model TEXT NOT NULL,
  requested_iterations INTEGER NOT NULL, completed_iterations INTEGER NOT NULL,
  created_at TEXT NOT NULL, started_at TEXT, completed_at TEXT, total_latency_ms INTEGER,
  resolved_model TEXT, size TEXT NOT NULL DEFAULT 'auto', quality TEXT NOT NULL DEFAULT 'medium',
@@ -18,12 +20,16 @@ CREATE TABLE IF NOT EXISTS runs (
  lineage_id TEXT NOT NULL, parent_run_id TEXT REFERENCES runs(id) ON DELETE SET NULL,
  branch_source_artifact_id TEXT, branch_source_run_id_snapshot TEXT,
  branch_source_run_name_snapshot TEXT, branch_source_step_index INTEGER,
- branch_source_frame_label TEXT, branched_at TEXT
+ branch_source_frame_label TEXT, branched_at TEXT,
+ size_mode TEXT NOT NULL DEFAULT 'auto', width INTEGER, height INTEGER,
+ output_compression INTEGER, background TEXT NOT NULL DEFAULT 'auto',
+ moderation TEXT NOT NULL DEFAULT 'auto'
 );
 CREATE TABLE IF NOT EXISTS steps (
  id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
- step_index INTEGER NOT NULL, status TEXT NOT NULL, input_artifact_id TEXT NOT NULL,
+ step_index INTEGER NOT NULL, status TEXT NOT NULL, input_artifact_id TEXT,
  output_artifact_id TEXT, model TEXT NOT NULL, prompt_snapshot TEXT NOT NULL,
+ operation TEXT NOT NULL DEFAULT 'edit',
  latency_ms INTEGER, retry_count INTEGER NOT NULL, error_code TEXT, error_message TEXT,
  created_at TEXT NOT NULL, started_at TEXT, completed_at TEXT,
  resolved_model TEXT, size TEXT NOT NULL DEFAULT 'auto', quality TEXT NOT NULL DEFAULT 'medium',
@@ -31,7 +37,9 @@ CREATE TABLE IF NOT EXISTS steps (
  input_text_tokens INTEGER, cached_input_text_tokens INTEGER, input_image_tokens INTEGER,
  cached_input_image_tokens INTEGER, output_image_tokens INTEGER, total_tokens INTEGER,
  estimated_cost_micro_usd INTEGER, cost_basis TEXT, pricing_version TEXT,
- cost_complete INTEGER NOT NULL DEFAULT 0
+ cost_complete INTEGER NOT NULL DEFAULT 0, size_mode TEXT NOT NULL DEFAULT 'auto',
+ width INTEGER, height INTEGER, output_compression INTEGER,
+ background TEXT NOT NULL DEFAULT 'auto', moderation TEXT NOT NULL DEFAULT 'auto'
 );
 CREATE TABLE IF NOT EXISTS generation_attempts (
  id TEXT PRIMARY KEY, step_id TEXT NOT NULL REFERENCES steps(id) ON DELETE CASCADE,
@@ -72,6 +80,9 @@ CREATE INDEX IF NOT EXISTS idx_attempts_step_id ON generation_attempts(step_id, 
 """
 
 RUN_MIGRATIONS = {
+    "origin_type": "TEXT NOT NULL DEFAULT 'uploadedImage'",
+    "initial_prompt": "TEXT",
+    "iteration_prompt": "TEXT NOT NULL DEFAULT ''",
     "resolved_model": "TEXT",
     "size": "TEXT NOT NULL DEFAULT 'auto'",
     "quality": "TEXT NOT NULL DEFAULT 'medium'",
@@ -90,9 +101,16 @@ RUN_MIGRATIONS = {
     "branch_source_step_index": "INTEGER",
     "branch_source_frame_label": "TEXT",
     "branched_at": "TEXT",
+    "size_mode": "TEXT NOT NULL DEFAULT 'auto'",
+    "width": "INTEGER",
+    "height": "INTEGER",
+    "output_compression": "INTEGER",
+    "background": "TEXT NOT NULL DEFAULT 'auto'",
+    "moderation": "TEXT NOT NULL DEFAULT 'auto'",
 }
 
 STEP_MIGRATIONS = {
+    "operation": "TEXT NOT NULL DEFAULT 'edit'",
     "started_at": "TEXT",
     "resolved_model": "TEXT",
     "size": "TEXT NOT NULL DEFAULT 'auto'",
@@ -109,6 +127,12 @@ STEP_MIGRATIONS = {
     "cost_basis": "TEXT",
     "pricing_version": "TEXT",
     "cost_complete": "INTEGER NOT NULL DEFAULT 0",
+    "size_mode": "TEXT NOT NULL DEFAULT 'auto'",
+    "width": "INTEGER",
+    "height": "INTEGER",
+    "output_compression": "INTEGER",
+    "background": "TEXT NOT NULL DEFAULT 'auto'",
+    "moderation": "TEXT NOT NULL DEFAULT 'auto'",
 }
 
 
@@ -133,6 +157,12 @@ class Database:
             connection.executescript(SCHEMA)
             self._add_columns(connection, "runs", RUN_MIGRATIONS)
             self._add_columns(connection, "steps", STEP_MIGRATIONS)
+            connection.execute(
+                "UPDATE runs SET iteration_prompt = prompt WHERE iteration_prompt = ''"
+            )
+            connection.execute(
+                "UPDATE runs SET origin_type = 'branch' WHERE parent_run_id IS NOT NULL"
+            )
             rows = connection.execute(
                 "SELECT id FROM runs WHERE lineage_id IS NULL OR lineage_id = ''"
             ).fetchall()
@@ -141,11 +171,98 @@ class Database:
                     "UPDATE runs SET lineage_id = ? WHERE id = ?",
                     (f"lin_{row['id'][:24]}", row["id"]),
                 )
+            connection.commit()
+            self._rebuild_for_nullable_sources(connection)
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_runs_lineage_id ON runs(lineage_id, created_at)"
             )
             connection.execute("UPDATE runs SET status = 'draft' WHERE status = 'pending'")
             connection.execute("UPDATE steps SET status = 'queued' WHERE status = 'pending'")
+
+    @staticmethod
+    def _rebuild_for_nullable_sources(connection: sqlite3.Connection) -> None:
+        run_columns = {row["name"]: row for row in connection.execute("PRAGMA table_info(runs)")}
+        step_columns = {row["name"]: row for row in connection.execute("PRAGMA table_info(steps)")}
+        if (
+            not run_columns["source_artifact_id"]["notnull"]
+            and not step_columns["input_artifact_id"]["notnull"]
+        ):
+            return
+
+        connection.execute("PRAGMA foreign_keys = OFF")
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            connection.execute(
+                """CREATE TABLE runs_v3 (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL,
+                source_file_name TEXT, source_artifact_id TEXT,
+                origin_type TEXT NOT NULL DEFAULT 'uploadedImage', prompt TEXT NOT NULL,
+                initial_prompt TEXT, iteration_prompt TEXT NOT NULL DEFAULT '', model TEXT NOT NULL,
+                requested_iterations INTEGER NOT NULL, completed_iterations INTEGER NOT NULL,
+                created_at TEXT NOT NULL, started_at TEXT, completed_at TEXT,
+                total_latency_ms INTEGER, resolved_model TEXT, size TEXT NOT NULL DEFAULT 'auto',
+                quality TEXT NOT NULL DEFAULT 'medium',
+                output_format TEXT NOT NULL DEFAULT 'png', pricing_version TEXT,
+                estimated_cost_micro_usd INTEGER NOT NULL DEFAULT 0,
+                estimated_budget_micro_usd INTEGER,
+                stop_requested_at TEXT, stop_reason TEXT, stopped_at TEXT, lineage_id TEXT NOT NULL,
+                parent_run_id TEXT REFERENCES runs(id) ON DELETE SET NULL,
+                branch_source_artifact_id TEXT,
+                branch_source_run_id_snapshot TEXT, branch_source_run_name_snapshot TEXT,
+                branch_source_step_index INTEGER, branch_source_frame_label TEXT, branched_at TEXT,
+                size_mode TEXT NOT NULL DEFAULT 'auto', width INTEGER, height INTEGER,
+                output_compression INTEGER, background TEXT NOT NULL DEFAULT 'auto',
+                moderation TEXT NOT NULL DEFAULT 'auto')"""
+            )
+            connection.execute(
+                """CREATE TABLE steps_v3 (
+                id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+                step_index INTEGER NOT NULL, status TEXT NOT NULL, input_artifact_id TEXT,
+                output_artifact_id TEXT, model TEXT NOT NULL, prompt_snapshot TEXT NOT NULL,
+                operation TEXT NOT NULL DEFAULT 'edit', latency_ms INTEGER,
+                retry_count INTEGER NOT NULL,
+                error_code TEXT, error_message TEXT, created_at TEXT NOT NULL, started_at TEXT,
+                completed_at TEXT, resolved_model TEXT, size TEXT NOT NULL DEFAULT 'auto',
+                quality TEXT NOT NULL DEFAULT 'medium', output_format TEXT NOT NULL DEFAULT 'png',
+                provider_request_id TEXT, input_text_tokens INTEGER,
+                cached_input_text_tokens INTEGER, input_image_tokens INTEGER,
+                cached_input_image_tokens INTEGER, output_image_tokens INTEGER,
+                total_tokens INTEGER, estimated_cost_micro_usd INTEGER, cost_basis TEXT,
+                pricing_version TEXT, cost_complete INTEGER NOT NULL DEFAULT 0,
+                size_mode TEXT NOT NULL DEFAULT 'auto', width INTEGER, height INTEGER,
+                output_compression INTEGER, background TEXT NOT NULL DEFAULT 'auto',
+                moderation TEXT NOT NULL DEFAULT 'auto')"""
+            )
+            for table in ("runs", "steps"):
+                target = f"{table}_v3"
+                names = [row["name"] for row in connection.execute(f"PRAGMA table_info({target})")]
+                available = {
+                    row["name"] for row in connection.execute(f"PRAGMA table_info({table})")
+                }
+                common = [name for name in names if name in available]
+                columns = ", ".join(common)
+                connection.execute(
+                    f"INSERT INTO {target} ({columns}) SELECT {columns} FROM {table}"
+                )
+            connection.execute("DROP TABLE steps")
+            connection.execute("DROP TABLE runs")
+            connection.execute("ALTER TABLE runs_v3 RENAME TO runs")
+            connection.execute("ALTER TABLE steps_v3 RENAME TO steps")
+            connection.execute("COMMIT")
+        except Exception:
+            connection.execute("ROLLBACK")
+            raise
+        finally:
+            connection.execute("PRAGMA foreign_keys = ON")
+        violations = connection.execute("PRAGMA foreign_key_check").fetchall()
+        if violations:
+            raise sqlite3.IntegrityError("Foreign key check failed after generation migration.")
+        connection.executescript(
+            """CREATE INDEX IF NOT EXISTS idx_runs_created_at ON runs(created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_runs_lineage_id ON runs(lineage_id, created_at);
+            CREATE INDEX IF NOT EXISTS idx_steps_run_id ON steps(run_id);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_steps_run_index ON steps(run_id, step_index);"""
+        )
 
     @staticmethod
     def _add_columns(
