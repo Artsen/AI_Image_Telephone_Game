@@ -322,6 +322,55 @@ p {
   gap: 18px;
   align-items: start;
 }
+.mode-choice {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.mode-choice button {
+  min-width: 0;
+  min-height: 78px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.mode-choice button.selected {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 9%, var(--surface));
+}
+.mode-choice button > span {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.mode-choice small {
+  color: var(--muted);
+}
+.origin-badge {
+  width: max-content;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 10px;
+  text-transform: uppercase;
+}
+.history-prompt {
+  min-width: 0;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+}
 .source-panel,
 .settings-panel {
   display: grid;
@@ -356,7 +405,7 @@ p {
   top: 13px;
   color: var(--subtle);
 }
-.money-input input {
+.field .money-input input {
   padding-left: 34px;
 }
 .cost-estimate {
@@ -1334,6 +1383,9 @@ p {
   }
 }
 @media (max-width: 850px) {
+  .mode-choice {
+    grid-template-columns: 1fr;
+  }
   .app-shell {
     display: block;
   }

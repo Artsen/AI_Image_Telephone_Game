@@ -11,15 +11,23 @@ import { RunView } from "./features/run/RunView";
 const defaultPrompt =
   "Recreate this image faithfully. Preserve the composition, subjects, colors, lighting, texture, typography, and spatial relationships without adding new elements.";
 const initialDraft: Draft = {
+  originType: "uploadedImage",
   file: null,
   name: "",
-  prompt: defaultPrompt,
+  initialPrompt: "",
+  iterationPrompt: defaultPrompt,
   model: "",
   key: "",
   iterations: 5,
   size: "auto",
-  quality: "medium",
+  sizeMode: "auto",
+  width: 1024,
+  height: 1024,
+  quality: "auto",
   outputFormat: "png",
+  outputCompression: null,
+  background: "auto",
+  moderation: "auto",
   budget: "",
 };
 const activeStatuses = new Set(["queued", "running"]);
@@ -94,25 +102,58 @@ export default function App() {
   };
 
   const start = async () => {
-    if (!draft.file) return;
     setBusy(true);
     setError(null);
-    const form = new FormData();
-    form.set("image", draft.file);
-    form.set("name", draft.name || "Untitled run");
-    form.set("prompt", draft.prompt);
-    form.set("model", draft.model);
-    form.set("iterations", String(draft.iterations));
-    form.set("size", draft.size);
-    form.set("quality", draft.quality);
-    form.set("outputFormat", draft.outputFormat);
-    if (draft.budget)
-      form.set(
-        "estimatedBudgetMicroUsd",
-        String(Math.round(Number(draft.budget) * 1_000_000)),
-      );
+    const settings = {
+      model: draft.model,
+      quality: draft.quality,
+      sizeMode: draft.sizeMode,
+      size:
+        draft.sizeMode === "custom"
+          ? `${draft.width}x${draft.height}`
+          : draft.size,
+      width: draft.sizeMode === "custom" ? draft.width : null,
+      height: draft.sizeMode === "custom" ? draft.height : null,
+      outputFormat: draft.outputFormat,
+      outputCompression: draft.outputCompression,
+      background: draft.background,
+      moderation: draft.moderation,
+    } as const;
     try {
-      const created = await api.createRun(form);
+      let created: Run;
+      if (draft.originType === "textPrompt") {
+        created = await api.createPromptRun({
+          name: draft.name || "Untitled prompt run",
+          initialPrompt: draft.initialPrompt,
+          iterationPrompt: draft.iterationPrompt,
+          iterations: draft.iterations,
+          settings,
+          ...(draft.budget
+            ? {
+                estimatedBudgetMicroUsd: Math.round(
+                  Number(draft.budget) * 1_000_000,
+                ),
+              }
+            : {}),
+        });
+      } else {
+        if (!draft.file) return;
+        const form = new FormData();
+        form.set("image", draft.file);
+        form.set("name", draft.name || "Untitled run");
+        form.set("prompt", draft.iterationPrompt);
+        form.set("model", draft.model);
+        form.set("iterations", String(draft.iterations));
+        Object.entries(settings).forEach(([key, value]) => {
+          if (value !== null) form.set(key, String(value));
+        });
+        if (draft.budget)
+          form.set(
+            "estimatedBudgetMicroUsd",
+            String(Math.round(Number(draft.budget) * 1_000_000)),
+          );
+        created = await api.createImageRun(form);
+      }
       const queued = await api.startRun(created.id, draft.key);
       setRun(queued);
       setRuns((current) => upsert(current, queued));
