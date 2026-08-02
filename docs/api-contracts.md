@@ -12,6 +12,14 @@ All public JSON uses camelCase and UTC ISO 8601 timestamps. Frontend responses a
 | `POST`   | `/api/runs/{id}/continue`                       | Add iterations and optionally update/remove the budget |
 | `POST`   | `/api/runs/{id}/stop`                           | Cancel queued work or stop after the active step       |
 | `POST`   | `/api/runs/{id}/steps/{index}/retry`            | Retry one failed logical iteration                     |
+| `POST`   | `/api/runs/{id}/branches`                       | Create a draft branch from a successful frame          |
+| `GET`    | `/api/runs/{id}/lineage`, `/api/lineages/{id}`  | Read a lineage tree                                    |
+| `GET`    | `/api/runs/{id}/sequence?scope=...`             | Project run-local or lineage-path frames               |
+| `POST`   | `/api/comparisons`                              | Calculate or reuse a local frame comparison            |
+| `POST`   | `/api/runs/{id}/drift-analysis`                 | Queue durable local previous/source comparisons        |
+| `GET`    | `/api/runs/{id}/drift-series`                   | Read partial or complete drift results                 |
+| `GET`    | `/api/local-jobs/{id}`                          | Read local analysis progress                           |
+| `POST`   | `/api/local-jobs/{id}/cancel`                   | Request local analysis cancellation                    |
 | `GET`    | `/api/runs`, `/api/runs/{id}`                   | List or reopen saved runs                              |
 | `GET`    | `/api/runs/{id}/steps`, `/api/runs/{id}/status` | Ordered detail and compact progress                    |
 | `GET`    | `/api/runs/{id}/telemetry`                      | Run, usage, cost, step, and attempt telemetry          |
@@ -27,3 +35,15 @@ Money is canonical integer micro-USD. Decimal USD fields are presentation helper
 Run statuses are `draft`, `queued`, `running`, `completed`, `failed`, and `canceled`. Attempt statuses are `running`, `retrying`, `succeeded`, and `failed`. Active runs reject duplicate execution, continuation, retry, and deletion with `409`. Stop requests are idempotent.
 
 Errors use `{ "error": { "code", "message", "requestId", "details" } }`. Stack traces, provider bodies, authorization data, storage paths, and keys remain private.
+
+## Lineage and sequence contracts
+
+Every run has a stable `lineageId`. A branch snapshots `parentRunId`, the original source artifact ID, parent run ID/name, source step index/label, and `branchedAt`. Its source bytes are copied to a new managed source artifact; generation, telemetry, continuation, and deletion are independent.
+
+`scope=run` projects the source plus successful generated frames. `scope=lineagePath` walks the selected run's ancestor path and truncates each ancestor at the chosen branch frame. The child's copied source is intentionally omitted because it duplicates the branch frame. `boundaries` identify branch transitions. If an ancestor was deleted, projection begins at the earliest preserved branch source and returns `complete: false` with a warning. This ordered frame-reference contract is also the input boundary planned for media exports.
+
+## Local comparison contracts
+
+`POST /api/comparisons` accepts `artifactAId` and `artifactBId`. Results are cached by canonical artifact pair, `metricVersion`, and `normalizationVersion`. `cached` reports whether the request reused an existing row. Comparison and drift endpoints never invoke the image provider and never change generation usage or cost telemetry.
+
+Local job statuses are `queued`, `running`, `completed`, `failed`, and `canceled`. Restart recovery marks queued/running local jobs failed as interrupted; starting analysis again resumes safely by skipping cached pairs.

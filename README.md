@@ -39,6 +39,6 @@ See [getting started](docs/getting-started.md), [architecture](docs/architecture
 
 Choose 1 to 50 iterations, review the pricing estimate and optional estimated spending limit, then watch outputs arrive in the live grid. Each logical iteration records provider attempts, safe request IDs, usage when OpenAI returns it, and a versioned estimated cost. Active sequences can stop after the current image; failed iterations can retry from their saved input; terminal runs can add more steps.
 
-Telemetry is exportable as JSON or one-row-per-attempt CSV. Cost values are estimates based on recorded usage and the app's pricing catalog. Your OpenAI invoice is the billing source of truth.
+Compare any two frames with side-by-side, wipe, overlay, and absolute-difference views. Local perceptual analysis calculates a versioned Drift Index for an entire run or lineage path without making provider requests. Any successful frame can start an independently stored branch with its own prompt, settings, telemetry, and continuation lifecycle.
 
-Branching, comparisons, perceptual drift analysis, and media export packages remain deferred.
+Telemetry is exportable as JSON or one-row-per-attempt CSV. Cost values are estimates based on recorded usage and the app's pricing catalog. Your OpenAI invoice is the billing source of truth. Video, GIF, contact-sheet, and sequence export packages remain deferred.
