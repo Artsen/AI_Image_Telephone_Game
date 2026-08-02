@@ -53,6 +53,36 @@ class CostBasis(StrEnum):
     UNAVAILABLE = "unavailable"
 
 
+class RunOriginType(StrEnum):
+    UPLOADED_IMAGE = "uploadedImage"
+    TEXT_PROMPT = "textPrompt"
+    BRANCH = "branch"
+
+
+class GenerationOperation(StrEnum):
+    GENERATE = "generate"
+    EDIT = "edit"
+
+
+class SizeMode(StrEnum):
+    AUTO = "auto"
+    PRESET = "preset"
+    CUSTOM = "custom"
+
+
+class ImageGenerationSettings(Contract):
+    model: str = "gpt-image-2"
+    quality: str = "auto"
+    sizeMode: SizeMode = SizeMode.AUTO
+    size: str = "auto"
+    width: int | None = None
+    height: int | None = None
+    outputFormat: str = "png"
+    outputCompression: int | None = Field(default=None, ge=0, le=100)
+    background: str = "auto"
+    moderation: str = "auto"
+
+
 class Artifact(Contract):
     id: str
     runId: str
@@ -98,8 +128,10 @@ class Step(Contract):
     runId: str
     index: int
     status: StepStatus
-    inputArtifactId: str
+    inputArtifactId: str | None
     outputArtifactId: str | None = None
+    operation: GenerationOperation = GenerationOperation.EDIT
+    settings: ImageGenerationSettings = Field(default_factory=ImageGenerationSettings)
     model: str
     resolvedModel: str | None = None
     size: str = "auto"
@@ -127,8 +159,9 @@ class Run(Contract):
     id: str
     name: str
     status: RunStatus
-    sourceFileName: str
-    sourceArtifactId: str
+    sourceFileName: str | None
+    sourceArtifactId: str | None
+    originType: RunOriginType = RunOriginType.UPLOADED_IMAGE
     lineageId: str
     parentRunId: str | None = None
     branchSourceArtifactId: str | None = None
@@ -138,6 +171,9 @@ class Run(Contract):
     branchSourceFrameLabel: str | None = None
     branchedAt: str | None = None
     prompt: str
+    initialPrompt: str | None = None
+    iterationPrompt: str
+    settings: ImageGenerationSettings = Field(default_factory=ImageGenerationSettings)
     model: str
     resolvedModel: str | None = None
     size: str = "auto"
@@ -172,6 +208,20 @@ class ModelCapabilities(Contract):
     supportedSizes: list[str]
     supportedQualities: list[str]
     supportedFormats: list[str]
+    operations: list[GenerationOperation]
+    qualities: list[str]
+    sizeModes: list[SizeMode]
+    sizePresets: list[str]
+    customSize: dict[str, int]
+    outputFormats: list[str]
+    compressionFormats: list[str]
+    backgrounds: list[str]
+    moderationLevels: list[str]
+    moderationOperations: list[GenerationOperation]
+    supportsTransparency: bool
+    supportsInputFidelity: bool
+    maxOutputs: int
+    verifiedAt: str
 
 
 class RuntimeConfiguration(Contract):
@@ -229,6 +279,15 @@ class ContinueRunRequest(Contract):
     removeBudget: bool = False
 
 
+class CreatePromptRunRequest(Contract):
+    name: str = ""
+    initialPrompt: str = Field(min_length=1, max_length=4000)
+    iterationPrompt: str = Field(default="", max_length=4000)
+    iterations: int = Field(default=5, ge=1, le=50)
+    settings: ImageGenerationSettings
+    estimatedBudgetMicroUsd: int | None = Field(default=None, ge=0)
+
+
 class CostEstimateRequest(Contract):
     model: str
     size: str
@@ -238,6 +297,9 @@ class CostEstimateRequest(Contract):
     sourceHeight: int | None = Field(default=None, gt=0)
     completedCostMicroUsd: int = Field(default=0, ge=0)
     mock: bool = False
+    originType: RunOriginType = RunOriginType.UPLOADED_IMAGE
+    width: int | None = Field(default=None, gt=0)
+    height: int | None = Field(default=None, gt=0)
 
 
 class PricingCatalogSummary(Contract):
@@ -295,6 +357,12 @@ class RunTelemetry(Contract):
     size: str
     quality: str
     outputFormat: str
+    originType: RunOriginType
+    initialPrompt: str | None
+    iterationPrompt: str
+    settings: ImageGenerationSettings
+    generateOperations: int
+    editOperations: int
     requestedIterations: int
     completedIterations: int
     failedLogicalIterations: int
@@ -372,6 +440,11 @@ class SequenceProjection(Contract):
     boundaries: list[SequenceBoundary] = Field(default_factory=list)
     complete: bool = True
     warnings: list[str] = Field(default_factory=list)
+    originType: RunOriginType
+    firstOperation: GenerationOperation
+    includesSourceFrame: bool
+    generatedFrameCount: int
+    driftBaseline: str
 
 
 class LineageRun(Contract):
@@ -386,6 +459,9 @@ class LineageRun(Contract):
     createdAt: str
     completedIterations: int
     requestedIterations: int
+    originType: RunOriginType
+    initialPrompt: str | None = None
+    iterationPrompt: str
 
 
 class Lineage(Contract):
@@ -403,6 +479,7 @@ class BranchRunRequest(Contract):
     outputFormat: str | None = None
     iterations: int = Field(default=5, ge=1, le=50)
     estimatedBudgetMicroUsd: int | None = Field(default=None, ge=0)
+    settings: ImageGenerationSettings | None = None
 
 
 class ComparisonRequest(Contract):
@@ -451,6 +528,7 @@ class DriftPoint(Contract):
     frame: FrameReference
     previous: ComparisonAnalysis | None = None
     source: ComparisonAnalysis | None = None
+    baseline: ComparisonAnalysis | None = None
 
 
 class DriftSeries(Contract):
