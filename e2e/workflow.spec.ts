@@ -17,6 +17,12 @@ test("run three steps, append two, refresh, and delete", async ({
     .setInputFiles(path.join(process.cwd(), "e2e", "fixtures", "source.png"));
   await page.getByLabel("Run name").fill(runName);
   await page.getByRole("spinbutton", { name: "Iterations" }).fill("3");
+  await page.getByText("Advanced settings").click();
+  await page.getByLabel("Output size").selectOption("1024x1024");
+  await page.getByLabel("Quality").selectOption("low");
+  await page.getByLabel("Estimated spending limit").fill("1.00");
+  await expect(page.getByText("Mock estimate")).toBeVisible();
+  await expect(page.getByText("$0.00").first()).toBeVisible();
   await page.getByRole("button", { name: "Start 3-step run" }).click();
 
   await expect(page.getByRole("button", { name: /^Source/ })).toBeVisible();
@@ -34,6 +40,17 @@ test("run three steps, append two, refresh, and delete", async ({
   await expect(
     page.getByRole("region", { name: "Run progress" }),
   ).toContainText("5 of 5 complete");
+  await expect(page.getByText("Estimated run cost")).toBeVisible();
+  await testInfo.attach("completed-workspace", {
+    body: await page.screenshot({ fullPage: true }),
+    contentType: "image/png",
+  });
+  const jsonDownload = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Export JSON" }).click();
+  expect((await jsonDownload).suggestedFilename()).toContain("telemetry.json");
+  const csvDownload = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Export CSV" }).click();
+  expect((await csvDownload).suggestedFilename()).toContain("telemetry.csv");
 
   await page.reload();
   await expect(page.getByRole("heading", { name: runName })).toBeVisible();
@@ -48,6 +65,98 @@ test("run three steps, append two, refresh, and delete", async ({
   ).toBeVisible();
   await expect(page.getByText(runName)).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test("stop after current step, preserve output, and continue", async ({
+  page,
+}, testInfo) => {
+  const runName = `Stop workflow ${testInfo.project.name}-${Date.now()}`;
+  await page.goto("/");
+  await page
+    .locator("input[type=file]")
+    .setInputFiles(path.join(process.cwd(), "e2e", "fixtures", "source.png"));
+  await page.getByLabel("Run name").fill(runName);
+  await page.getByRole("spinbutton", { name: "Iterations" }).fill("3");
+  await page.getByRole("button", { name: "Start 3-step run" }).click();
+  const stop = page.getByRole("button", { name: "Stop after current step" });
+  await expect(stop).toBeVisible();
+  await stop.click();
+  await expect(
+    page.getByText("Stopping after the current image finishes."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Run progress" }),
+  ).toContainText("1 of 3 complete");
+  await expect(page.getByRole("button", { name: /^Step 1 / })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Step 2 / })).toHaveCount(0);
+  await testInfo.attach("stopped-workspace", {
+    body: await page.screenshot({ fullPage: true }),
+    contentType: "image/png",
+  });
+  await page.getByLabel("Additional steps").fill("1");
+  await page.getByRole("button", { name: "Add 1 steps" }).click();
+  await expect(
+    page.getByRole("region", { name: "Run progress" }),
+  ).toContainText("4 of 4 complete");
+});
+
+test("retry a failed logical iteration with mocked API contracts", async ({
+  page,
+}) => {
+  let current = failedBrowserRun();
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    const method = route.request().method();
+    if (url.pathname === "/api/config")
+      return route.fulfill({ json: browserConfig });
+    if (url.pathname === "/api/cost-estimates")
+      return route.fulfill({ json: browserEstimate });
+    if (url.pathname === "/api/runs" && method === "GET")
+      return route.fulfill({ json: [] });
+    if (url.pathname === "/api/runs" && method === "POST")
+      return route.fulfill({
+        status: 201,
+        json: { ...current, status: "draft", steps: [] },
+      });
+    if (url.pathname.endsWith("/start"))
+      return route.fulfill({ status: 202, json: current });
+    if (url.pathname.endsWith("/steps/1/retry")) {
+      current = completedBrowserRun();
+      return route.fulfill({
+        status: 202,
+        json: {
+          runId: current.id,
+          stepIndex: 1,
+          status: "queued",
+          attemptNumber: 2,
+        },
+      });
+    }
+    if (url.pathname === `/api/runs/${current.id}`)
+      return route.fulfill({ json: current });
+    return route.fulfill({
+      status: 404,
+      json: {
+        error: { code: "not_found", message: "Not found", requestId: "e2e" },
+      },
+    });
+  });
+  await page.goto("/");
+  await page
+    .locator("input[type=file]")
+    .setInputFiles(path.join(process.cwd(), "e2e", "fixtures", "source.png"));
+  await page.getByRole("spinbutton", { name: "Iterations" }).fill("2");
+  await page.getByRole("button", { name: "Start 2-step run" }).click();
+  await expect(page.getByText("Attempt history (1)")).toBeVisible();
+  await page.getByText("Attempt history (1)").click();
+  await expect(page.getByText("Attempt 1", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Retry iteration 1" }).click();
+  await expect(
+    page.getByRole("region", { name: "Run progress" }),
+  ).toContainText("2 of 2 complete");
+  await page.getByRole("button", { name: /^Step 1 / }).click();
+  await page.getByText("Attempt history (2)").click();
+  await expect(page.getByText("Attempt 2", { exact: true })).toBeVisible();
 });
 
 test("main views have no serious accessibility violations", async ({
@@ -68,3 +177,172 @@ test("main views have no serious accessibility violations", async ({
     ),
   ).toEqual([]);
 });
+
+const browserConfig = {
+  apiVersion: "v1",
+  defaultModel: "gpt-image-2",
+  models: [
+    {
+      id: "gpt-image-2",
+      label: "GPT Image 2",
+      deprecated: false,
+      supportsEditing: true,
+      supportsMask: true,
+      supportsPartialImages: false,
+      supportedSizes: ["auto", "1024x1024"],
+      supportedQualities: ["medium"],
+      supportedFormats: ["png"],
+    },
+  ],
+  apiKeyConfigured: false,
+  mockGeneration: true,
+  maxUploadBytes: 20_000_000,
+  supportedMediaTypes: ["image/png"],
+};
+const browserEstimate = {
+  pricingVersion: "openai-gpt-image-2-2026-08-02",
+  currency: "USD",
+  iterations: 2,
+  perStepEstimateMicroUsd: 0,
+  perStepEstimateUsd: "0.000000",
+  totalEstimateMicroUsd: 0,
+  totalEstimateUsd: "0.000000",
+  minimumEstimateMicroUsd: 0,
+  minimumEstimateUsd: "0.000000",
+  maximumEstimateMicroUsd: 0,
+  maximumEstimateUsd: "0.000000",
+  newEstimatedTotalMicroUsd: 0,
+  newEstimatedTotalUsd: "0.000000",
+  estimateBasis: "mock",
+  includesInputTokenEstimate: false,
+  assumptions: [],
+  warning: "Mock estimate. No provider request will occur.",
+  catalog: {
+    provider: "openai",
+    model: "gpt-image-2",
+    version: "openai-gpt-image-2-2026-08-02",
+    currency: "USD",
+    effectiveDate: "2026-08-02",
+    verifiedAt: "2026-08-02",
+    sourceNote: "test",
+  },
+};
+
+function failedBrowserRun() {
+  const run = baseBrowserRun();
+  return {
+    ...run,
+    status: "failed",
+    steps: [browserStep("failed", 1)],
+  };
+}
+
+function completedBrowserRun() {
+  const run = baseBrowserRun();
+  const first = browserStep("completed", 1);
+  first.outputArtifactId = "output-1";
+  first.errorCode = null;
+  first.errorMessage = null;
+  first.attempts.push({
+    ...first.attempts[0],
+    id: "attempt-2",
+    attemptNumber: 2,
+    status: "succeeded",
+    errorCode: null,
+    errorMessage: null,
+  });
+  const second = browserStep("completed", 2);
+  second.outputArtifactId = "output-2";
+  second.errorCode = null;
+  second.errorMessage = null;
+  return {
+    ...run,
+    status: "completed",
+    completedIterations: 2,
+    completedAt: "2026-08-02T12:00:03Z",
+    steps: [first, second],
+    artifacts: [run.sourceArtifact, browserArtifact(1), browserArtifact(2)],
+  };
+}
+
+function baseBrowserRun() {
+  const source = {
+    id: "source-1",
+    runId: "browser-run",
+    stepId: null,
+    kind: "source",
+    displayName: "source.png",
+    mediaType: "image/png",
+    sizeBytes: 100,
+    width: 8,
+    height: 6,
+    createdAt: "2026-08-02T12:00:00Z",
+    url: "data:image/png;base64,iVBORw0KGgo=",
+    downloadUrl: "/download/source",
+  };
+  return {
+    id: "browser-run",
+    name: "Retry workflow",
+    status: "failed",
+    sourceFileName: "source.png",
+    sourceArtifactId: source.id,
+    prompt: "Replicate",
+    model: "gpt-image-2",
+    requestedIterations: 2,
+    completedIterations: 0,
+    createdAt: "2026-08-02T12:00:00Z",
+    startedAt: "2026-08-02T12:00:00Z",
+    completedAt: "2026-08-02T12:00:01Z",
+    totalLatencyMs: 1000,
+    sourceArtifact: source,
+    steps: [],
+    artifacts: [source],
+  };
+}
+
+function browserArtifact(index: number) {
+  return {
+    ...baseBrowserRun().sourceArtifact,
+    id: `output-${index}`,
+    stepId: `step-${index}`,
+    kind: "generated",
+    displayName: `step-${index}.png`,
+  };
+}
+
+function browserStep(status: "failed" | "completed", index: number) {
+  return {
+    id: `step-${index}`,
+    runId: "browser-run",
+    index,
+    status,
+    inputArtifactId: index === 1 ? "source-1" : `output-${index - 1}`,
+    outputArtifactId: null as string | null,
+    model: "gpt-image-2",
+    promptSnapshot: "Replicate",
+    latencyMs: 1000,
+    retryCount: 0,
+    errorCode: "provider_service" as string | null,
+    errorMessage: "Provider failed." as string | null,
+    createdAt: "2026-08-02T12:00:00Z",
+    startedAt: "2026-08-02T12:00:00Z",
+    completedAt: "2026-08-02T12:00:01Z",
+    attempts: [
+      {
+        id: `attempt-${index}-1`,
+        stepId: `step-${index}`,
+        attemptNumber: 1,
+        status: status === "failed" ? "failed" : "succeeded",
+        startedAt: "2026-08-02T12:00:00Z",
+        completedAt: "2026-08-02T12:00:01Z",
+        latencyMs: 1000,
+        providerRequestId: null,
+        providerStatusCode: status === "failed" ? 500 : 200,
+        errorCode: status === "failed" ? "provider_service" : null,
+        errorMessage: status === "failed" ? "Provider failed." : null,
+        retryDelayMs: null,
+        retryReason: null,
+      },
+    ],
+  };
+}

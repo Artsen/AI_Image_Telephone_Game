@@ -1,28 +1,29 @@
 # API contracts
 
-All public JSON uses camelCase and UTC ISO 8601 timestamps. Frontend responses are parsed with Zod; backend responses are modeled with Pydantic.
+All public JSON uses camelCase and UTC ISO 8601 timestamps. Frontend responses are parsed with strict Zod schemas; backend responses are modeled with Pydantic.
 
-| Method   | Path                           | Purpose                                       |
-| -------- | ------------------------------ | --------------------------------------------- |
-| `GET`    | `/health`                      | Process liveness                              |
-| `GET`    | `/ready`                       | Database, storage, runtime, and SDK readiness |
-| `GET`    | `/api/tool-manifest`           | Tool discovery and capabilities               |
-| `GET`    | `/api/config`                  | Runtime-safe model and upload configuration   |
-| `POST`   | `/api/runs`                    | Store a source and create a draft run         |
-| `POST`   | `/api/runs/{id}/start`         | Queue a draft for background execution        |
-| `POST`   | `/api/runs/{id}/continue`      | Append iterations and queue a terminal run    |
-| `GET`    | `/api/runs`                    | List saved run details                        |
-| `GET`    | `/api/runs/{id}`               | Reopen one run                                |
-| `GET`    | `/api/runs/{id}/steps`         | Read ordered step details                     |
-| `GET`    | `/api/runs/{id}/status`        | Read compact progress and elapsed time        |
-| `DELETE` | `/api/runs/{id}`               | Delete metadata and managed files             |
-| `GET`    | `/api/artifacts/{id}/content`  | Render an artifact inline                     |
-| `GET`    | `/api/artifacts/{id}/download` | Download an artifact                          |
+| Method   | Path                                            | Purpose                                                |
+| -------- | ----------------------------------------------- | ------------------------------------------------------ |
+| `GET`    | `/health`, `/ready`                             | Liveness and dependency readiness                      |
+| `GET`    | `/api/tool-manifest`, `/api/config`             | Discovery and runtime-safe capabilities                |
+| `POST`   | `/api/cost-estimates`                           | Estimate selected settings without creating a run      |
+| `POST`   | `/api/runs`                                     | Store a source and create a draft                      |
+| `POST`   | `/api/runs/{id}/start`                          | Queue a draft                                          |
+| `POST`   | `/api/runs/{id}/continue`                       | Add iterations and optionally update/remove the budget |
+| `POST`   | `/api/runs/{id}/stop`                           | Cancel queued work or stop after the active step       |
+| `POST`   | `/api/runs/{id}/steps/{index}/retry`            | Retry one failed logical iteration                     |
+| `GET`    | `/api/runs`, `/api/runs/{id}`                   | List or reopen saved runs                              |
+| `GET`    | `/api/runs/{id}/steps`, `/api/runs/{id}/status` | Ordered detail and compact progress                    |
+| `GET`    | `/api/runs/{id}/telemetry`                      | Run, usage, cost, step, and attempt telemetry          |
+| `GET`    | `/api/runs/{id}/telemetry.json`                 | Versioned telemetry download                           |
+| `GET`    | `/api/runs/{id}/telemetry.csv`                  | Escaped one-row-per-attempt download                   |
+| `DELETE` | `/api/runs/{id}`                                | Delete metadata and managed files                      |
+| `GET`    | `/api/artifacts/{id}/content`, `/download`      | Controlled artifact access                             |
 
-`POST /api/runs` accepts multipart fields `image`, `name`, `prompt`, `model`, and `iterations` (1-50). Start and continue accept an optional `X-OpenAI-API-Key`; it is never returned or persisted. Continue accepts only `{ "additionalIterations": number }` and resolves the latest successful input and next index server-side.
+`POST /api/runs` accepts `image`, `name`, `prompt`, `model`, `iterations` (1-50), `size`, `quality`, `outputFormat`, and optional `estimatedBudgetMicroUsd`. Start, continue, and retry accept an optional `X-OpenAI-API-Key`; it is never returned or persisted. Artifact paths, prior outputs, and attempt numbers are always resolved server-side.
 
-`GET /api/config` exposes `mockGeneration` so clients can distinguish deterministic local copies from real OpenAI requests. Mock mode never requires or accepts a browser key through the workspace.
+Money is canonical integer micro-USD. Decimal USD fields are presentation helpers. `auto` estimates return minimum and maximum values. Usage remains null when the provider does not return it. A step cost basis is `providerUsage`, `catalogEstimate`, `mock`, or `unavailable`; every historical value retains its pricing version.
 
-Run statuses are `draft`, `queued`, `running`, `completed`, `failed`, and `canceled`. Step statuses are `queued`, `running`, `completed`, `failed`, and `canceled`. Active runs reject duplicate starts, continuation, and deletion with `409`.
+Run statuses are `draft`, `queued`, `running`, `completed`, `failed`, and `canceled`. Attempt statuses are `running`, `retrying`, `succeeded`, and `failed`. Active runs reject duplicate execution, continuation, retry, and deletion with `409`. Stop requests are idempotent.
 
-Errors use `{ "error": { "code", "message", "requestId", "details" } }`. Stable codes cover validation, unsupported images, missing keys, authentication, rate limits, timeouts, provider failures, storage, database, not found, and unknown failures. Stack traces and provider bodies are private.
+Errors use `{ "error": { "code", "message", "requestId", "details" } }`. Stack traces, provider bodies, authorization data, storage paths, and keys remain private.

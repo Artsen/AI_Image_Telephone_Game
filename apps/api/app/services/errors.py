@@ -19,6 +19,11 @@ ERROR_STATUS = {
     "not_found": 404,
     "run_active": 409,
     "invalid_transition": 409,
+    "step_not_retryable": 409,
+    "step_conflict": 409,
+    "budget_below_spend": 422,
+    "unsupported_pricing": 422,
+    "mock_failure": 502,
     "unknown_failure": 500,
 }
 

@@ -116,6 +116,47 @@ beforeEach(() => {
 });
 
 describe("Image Telephone workspace", () => {
+  it("updates the estimated cost for advanced size, quality, and iteration settings", async () => {
+    const estimateRequests: Array<Record<string, unknown>> = [];
+    (fetch as ReturnType<typeof vi.fn>).mockImplementation(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/api/config"))
+          return Response.json({
+            ...config,
+            models: [
+              {
+                ...config.models[0],
+                supportedSizes: ["auto", "1024x1024"],
+                supportedQualities: ["medium", "high"],
+              },
+            ],
+          });
+        if (url.endsWith("/api/cost-estimates")) {
+          estimateRequests.push(JSON.parse(String(init?.body)));
+          return Response.json(costEstimate(159_000));
+        }
+        return Response.json([]);
+      },
+    );
+    render(<App />);
+    await userEvent.click(await screen.findByText("Advanced settings"));
+    await userEvent.selectOptions(
+      screen.getByLabelText("Output size"),
+      "1024x1024",
+    );
+    await userEvent.selectOptions(screen.getByLabelText("Quality"), "high");
+    fireEvent.change(screen.getByLabelText("Iterations"), {
+      target: { value: "3" },
+    });
+    expect(await screen.findByText("$0.159")).toBeVisible();
+    expect(estimateRequests.at(-1)).toMatchObject({
+      iterations: 3,
+      size: "1024x1024",
+      quality: "high",
+    });
+  });
+
   it("selects an iteration count between one and fifty", async () => {
     render(<App />);
     const input = await screen.findByLabelText("Iterations");
@@ -158,6 +199,24 @@ describe("Image Telephone workspace", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows the mock estimate and optional budget input", async () => {
+    (fetch as ReturnType<typeof vi.fn>).mockImplementation(
+      async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/config"))
+          return Response.json({ ...config, mockGeneration: true });
+        if (url.endsWith("/api/cost-estimates"))
+          return Response.json(costEstimate(0, "mock"));
+        return Response.json([]);
+      },
+    );
+    render(<App />);
+    await userEvent.click(await screen.findByText("Advanced settings"));
+    expect(screen.getByLabelText("Estimated spending limit")).toBeVisible();
+    expect(await screen.findByText("Mock estimate")).toBeVisible();
+    expect(await screen.findByText("$0.00")).toBeVisible();
+  });
+
   it("starts with the original and appends completed frames in order", async () => {
     render(<App />);
     await uploadSource();
@@ -191,6 +250,93 @@ describe("Image Telephone workspace", () => {
       screen.getByRole("img", { name: "fixture-step-1.png" }),
     ).toBeInTheDocument();
     expect(screen.getByText("100 ms")).toBeInTheDocument();
+  });
+
+  it("shows attempt history, missing usage, request ID copy, and exports", async () => {
+    const completed = makeRun("completed", 1, 1);
+    completed.steps[0] = {
+      ...completed.steps[0],
+      providerRequestId: "req_123",
+      attempts: [
+        {
+          id: "attempt-1",
+          stepId: "step-1",
+          attemptNumber: 1,
+          status: "succeeded",
+          startedAt: "2026-08-01T12:00:00Z",
+          completedAt: "2026-08-01T12:00:01Z",
+          latencyMs: 1000,
+          providerRequestId: "req_123",
+          providerStatusCode: 200,
+          errorCode: null,
+          errorMessage: null,
+          retryDelayMs: null,
+          retryReason: null,
+        },
+      ],
+    } as (typeof completed.steps)[number];
+    restoreRun(completed);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    render(<App />);
+    expect(
+      await screen.findByText("Usage not returned by provider"),
+    ).toBeVisible();
+    await userEvent.click(screen.getByText("Attempt history (1)"));
+    expect(screen.getByText("Attempt 1")).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Copy provider request ID" }),
+    );
+    expect(writeText).toHaveBeenCalledWith("req_123");
+    expect(screen.getByRole("link", { name: "Export JSON" })).toHaveAttribute(
+      "href",
+      "/api/runs/run-1/telemetry.json",
+    );
+    expect(screen.getByRole("link", { name: "Export CSV" })).toBeVisible();
+  });
+
+  it("requests a cooperative stop and renders the persisted stopped state", async () => {
+    const running = makeRun("running", 0, 3);
+    const canceled = {
+      ...running,
+      status: "canceled",
+      stopRequestedAt: "2026-08-01T12:00:01Z",
+      stopReason: "userRequested",
+      stoppedAt: "2026-08-01T12:00:02Z",
+    };
+    let stopped = false;
+    sessionStorage.setItem("image-telephone-run", running.id);
+    (fetch as ReturnType<typeof vi.fn>).mockImplementation(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/api/config"))
+          return Response.json({ ...config, mockGeneration: true });
+        if (url.endsWith("/stop") && init?.method === "POST") {
+          stopped = true;
+          return Response.json({
+            runId: running.id,
+            status: "running",
+            stopRequestedAt: "2026-08-01T12:00:01Z",
+            stopReason: "userRequested",
+            message:
+              "Stopping after the current image finishes. No additional steps will start.",
+          });
+        }
+        if (url.endsWith(`/api/runs/${running.id}`))
+          return Response.json(stopped ? canceled : running);
+        if (url.endsWith("/api/runs")) return Response.json([running]);
+        return Response.json({});
+      },
+    );
+    render(<App />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Stop after current step" }),
+    );
+    expect(
+      await screen.findByText(
+        "Run stopped after preserving the latest completed image.",
+      ),
+    ).toBeVisible();
   });
 
   it("adds steps to the existing run", async () => {
@@ -296,6 +442,41 @@ describe("Image Telephone workspace", () => {
     );
   });
 });
+
+function costEstimate(total: number, basis = "catalogEstimate") {
+  const usd = (total / 1_000_000).toFixed(6);
+  return {
+    pricingVersion: "openai-gpt-image-2-2026-08-02",
+    currency: "USD",
+    iterations: 3,
+    perStepEstimateMicroUsd: total / 3,
+    perStepEstimateUsd: (total / 3 / 1_000_000).toFixed(6),
+    totalEstimateMicroUsd: total,
+    totalEstimateUsd: usd,
+    minimumEstimateMicroUsd: total,
+    minimumEstimateUsd: usd,
+    maximumEstimateMicroUsd: total,
+    maximumEstimateUsd: usd,
+    newEstimatedTotalMicroUsd: total,
+    newEstimatedTotalUsd: usd,
+    estimateBasis: basis,
+    includesInputTokenEstimate: false,
+    assumptions: [],
+    warning:
+      basis === "mock"
+        ? "Mock estimate. No provider request will occur."
+        : "Input usage excluded.",
+    catalog: {
+      provider: "openai",
+      model: "gpt-image-2",
+      version: "openai-gpt-image-2-2026-08-02",
+      currency: "USD",
+      effectiveDate: "2026-08-02",
+      verifiedAt: "2026-08-02",
+      sourceNote: "Official OpenAI documentation",
+    },
+  };
+}
 
 async function uploadSource() {
   await userEvent.upload(

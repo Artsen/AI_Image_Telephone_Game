@@ -6,7 +6,8 @@
 flowchart LR
   User[Local user] --> Web[React workspace]
   Web -->|Validated JSON and multipart| API[FastAPI public boundary]
-  API --> Services[Application services]
+  API --> Services[Generation and telemetry services]
+  Services --> Pricing[Versioned pricing catalog]
   Services --> Provider[OpenAI image edit API]
   Services --> Storage[Managed data storage]
   Services --> Repo[SQLite repositories]
@@ -32,9 +33,12 @@ sequenceDiagram
   W->>A: POST /api/runs/{id}/start (optional key)
   A-->>W: 202 queued
   A->>S: Submit background job
-  loop Until requested count or failure
+  loop Until requested count, stop, budget, or failure
+    S->>D: Check persistent stop and estimated budget
+    S->>D: Insert logical step and running attempt
     S->>O: Edit latest successful artifact
-    O-->>S: Image bytes and retry count
+    O-->>S: Image, request ID, optional usage
+    S->>D: Persist every attempt and retry delay
     S->>F: Store generated artifact
     S->>D: Complete step and update run counters
     W->>A: Poll run through RunEvents interface
@@ -52,18 +56,19 @@ erDiagram
   RUN ||--o{ ARTIFACT : owns
   STEP ||--o| ARTIFACT : produces
   STEP }o--|| ARTIFACT : consumes
+  STEP ||--o{ GENERATION_ATTEMPT : records
 ```
 
-A run owns an ordered sequence. Step 1 consumes the source; every later step consumes the previous successful output. Continuation appends to the same run and resolves its input on the backend. Artifacts store display metadata and an internal relative storage path; public responses expose IDs and API URLs only.
+A run owns an ordered sequence. A step index is one logical telephone iteration; provider and user retries add attempts to that step rather than duplicate result frames. Step settings and pricing versions are snapshotted. Artifacts store display metadata and an internal relative storage path; public responses expose IDs and API URLs only.
 
 ## Recovery
 
-Workers are process-local and runs continue independently of browser navigation or refresh. On API startup, queued or running runs have no reliable surviving worker, so they and any active steps are marked `failed` with the safe `interrupted` code. Completed steps and artifacts remain intact and the run can continue from the latest success.
+Workers are process-local and runs continue independently of browser navigation or refresh. On startup, active attempts and steps become safely interrupted. Runs with a persisted stop request become canceled; other queued/running runs become failed. Paid work never automatically restarts. Completed outputs, costs, usage, and attempt history remain intact.
 
 ## Boundaries
 
 - **Frontend:** route-like view state, upload preview, theme, API response validation, and result presentation.
-- **Backend:** request validation, secrets, model capabilities, retries, orchestration, persistence, and safe errors.
+- **Backend:** request validation, secrets, model capabilities, centralized retries, pricing, budget admission, orchestration, persistence, exports, and safe errors.
 - **Storage:** `data/sources`, `data/generated`, and `data/temporary`; all paths are root-confined.
 - **Public API:** camelCase UTC contracts. Database rows and absolute paths never cross this boundary.
 - **Tool hub:** `/api/tool-manifest`, `/health`, `/ready`, and future run polling provide discovery without direct SQLite access.

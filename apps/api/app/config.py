@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     image_telephone_data_dir: Path = Path("data")
     image_telephone_mock_generation: bool = False
     image_telephone_mock_delay_ms: int = 0
+    image_telephone_mock_transient_failures: int = 0
+    image_telephone_mock_permanent_failure: bool = False
     image_telephone_api_host: str = "127.0.0.1"
     image_telephone_api_port: int = 8000
     image_telephone_web_host: str = "127.0.0.1"

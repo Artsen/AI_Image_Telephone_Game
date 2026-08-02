@@ -2,6 +2,7 @@ import {
   FileImage,
   KeyRound,
   LockKeyhole,
+  DollarSign,
   Minus,
   Plus,
   Sparkles,
@@ -15,6 +16,8 @@ import {
   type SetStateAction,
 } from "react";
 import type { RuntimeConfig } from "@image-telephone/contracts";
+import type { CostEstimate } from "@image-telephone/contracts";
+import { api } from "../../api/client";
 import {
   Button,
   Field,
@@ -30,6 +33,10 @@ export interface Draft {
   model: string;
   key: string;
   iterations: number;
+  size: string;
+  quality: string;
+  outputFormat: "png";
+  budget: string;
 }
 export function PrepareView({
   draft,
@@ -48,6 +55,8 @@ export function PrepareView({
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<string | null>(null);
+  const [estimate, setEstimate] = useState<CostEstimate | null>(null);
+  const [estimateLoading, setEstimateLoading] = useState(false);
   useEffect(() => {
     if (!draft.file) {
       setPreview(null);
@@ -57,6 +66,23 @@ export function PrepareView({
     setPreview(objectUrl);
     return () => URL.revokeObjectURL(objectUrl);
   }, [draft.file]);
+  useEffect(() => {
+    if (!draft.model) return;
+    setEstimateLoading(true);
+    const timeout = window.setTimeout(() => {
+      void api
+        .costEstimate({
+          model: draft.model,
+          size: draft.size,
+          quality: draft.quality,
+          iterations: draft.iterations,
+        })
+        .then(setEstimate)
+        .catch(() => setEstimate(null))
+        .finally(() => setEstimateLoading(false));
+    }, 250);
+    return () => window.clearTimeout(timeout);
+  }, [draft.iterations, draft.model, draft.quality, draft.size]);
   const canStart =
     !!draft.file &&
     !!draft.prompt.trim() &&
@@ -153,6 +179,108 @@ export function PrepareView({
               }
             />
           </Field>
+          <details className="settings-disclosure">
+            <summary>Advanced settings</summary>
+            <div className="advanced-grid">
+              <Field label="Output size">
+                <select
+                  aria-label="Output size"
+                  value={draft.size}
+                  onChange={(event) =>
+                    setDraft((current) => ({
+                      ...current,
+                      size: event.target.value,
+                    }))
+                  }
+                >
+                  {config?.models
+                    .find((model) => model.id === draft.model)
+                    ?.supportedSizes.map((size) => (
+                      <option value={size} key={size}>
+                        {size === "auto" ? "Auto" : size}
+                      </option>
+                    ))}
+                </select>
+              </Field>
+              <Field label="Quality">
+                <select
+                  aria-label="Quality"
+                  value={draft.quality}
+                  onChange={(event) =>
+                    setDraft((current) => ({
+                      ...current,
+                      quality: event.target.value,
+                    }))
+                  }
+                >
+                  {config?.models
+                    .find((model) => model.id === draft.model)
+                    ?.supportedQualities.map((quality) => (
+                      <option value={quality} key={quality}>
+                        {quality[0].toUpperCase() + quality.slice(1)}
+                      </option>
+                    ))}
+                </select>
+              </Field>
+              <Field label="Output format">
+                <select aria-label="Output format" value="png" disabled>
+                  <option value="png">PNG</option>
+                </select>
+              </Field>
+              <Field
+                label="Estimated spending limit"
+                hint="Optional application-side estimate, not an OpenAI billing limit."
+              >
+                <div className="money-input">
+                  <DollarSign size={16} />
+                  <input
+                    aria-label="Estimated spending limit"
+                    inputMode="decimal"
+                    placeholder="No limit"
+                    value={draft.budget}
+                    onChange={(event) =>
+                      setDraft((current) => ({
+                        ...current,
+                        budget: event.target.value.replace(/[^0-9.]/g, ""),
+                      }))
+                    }
+                  />
+                </div>
+              </Field>
+            </div>
+          </details>
+          <section className="cost-estimate" aria-live="polite">
+            <div>
+              <span>
+                {config?.mockGeneration ? "Mock estimate" : "Estimated cost"}
+              </span>
+              <strong>
+                {estimateLoading
+                  ? "Calculating..."
+                  : estimate
+                    ? formatEstimate(estimate)
+                    : "Unavailable"}
+              </strong>
+            </div>
+            {estimate && (
+              <>
+                <span>
+                  Per step:{" "}
+                  {estimate.perStepEstimateUsd
+                    ? usd(estimate.perStepEstimateUsd)
+                    : `${usd(Number(estimate.minimumEstimateUsd) / estimate.iterations)}-${usd(Number(estimate.maximumEstimateUsd) / estimate.iterations)}`}
+                </span>
+                <details>
+                  <summary>Pricing details</summary>
+                  <p>{estimate.warning}</p>
+                  <p>
+                    {estimate.catalog.version} / verified{" "}
+                    {estimate.catalog.verifiedAt}
+                  </p>
+                </details>
+              </>
+            )}
+          </section>
           <Field label="Image model">
             <select
               value={draft.model}
@@ -268,6 +396,19 @@ export function PrepareView({
       </div>
     </div>
   );
+}
+function usd(value: string | number) {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 3,
+  }).format(Number(value));
+}
+function formatEstimate(estimate: CostEstimate) {
+  return estimate.totalEstimateUsd
+    ? usd(estimate.totalEstimateUsd)
+    : `${usd(estimate.minimumEstimateUsd)}-${usd(estimate.maximumEstimateUsd)}`;
 }
 function formatBytes(value: number) {
   return value < 1024 * 1024

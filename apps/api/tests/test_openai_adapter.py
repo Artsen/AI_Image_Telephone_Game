@@ -22,6 +22,8 @@ class Images:
         self.calls += 1
         if isinstance(outcome, Exception):
             raise outcome
+        if hasattr(outcome, "data"):
+            return outcome
         return SimpleNamespace(data=[SimpleNamespace(b64_json=base64.b64encode(outcome).decode())])
 
 
@@ -64,3 +66,59 @@ def test_openai_adapter_does_not_retry_permanent_failure(tmp_path) -> None:
         )
     assert caught.value.code == "provider_authentication"
     assert images.calls == 1
+
+
+def test_openai_adapter_captures_request_id_usage_and_settings(tmp_path) -> None:
+    source = tmp_path / "source.png"
+    source.write_bytes(image_bytes())
+    response = SimpleNamespace(
+        data=[SimpleNamespace(b64_json=base64.b64encode(image_bytes()).decode())],
+        _request_id="req_provider_123",
+        created=1234,
+        usage=SimpleNamespace(
+            input_tokens_details=SimpleNamespace(text_tokens=7, image_tokens=11),
+            output_tokens_details=SimpleNamespace(image_tokens=13),
+            output_tokens=13,
+            total_tokens=31,
+        ),
+    )
+    client, images = client_with([response])
+    result = OpenAIImageAdapter(lambda _: client).edit(
+        source,
+        "prompt",
+        "gpt-image-2",
+        "secret",
+        size="1024x1536",
+        quality="high",
+    )
+    assert result.provider_request_id == "req_provider_123"
+    assert result.usage.inputTextTokens == 7
+    assert result.usage.inputImageTokens == 11
+    assert result.usage.outputImageTokens == 13
+    assert images.calls == 1
+
+
+def test_retry_after_is_respected_and_attempts_are_reported(tmp_path) -> None:
+    source = tmp_path / "source.png"
+    source.write_bytes(image_bytes())
+    response = httpx.Response(
+        429,
+        headers={"retry-after": "2", "x-request-id": "req_rate_limit"},
+        request=httpx.Request("POST", "https://api.openai.com"),
+    )
+    failure = openai.RateLimitError("slow down", response=response, body=None)
+    client, _ = client_with([failure, image_bytes()])
+    sleeps: list[float] = []
+    events = []
+    OpenAIImageAdapter(lambda _: client, sleep=sleeps.append).edit(
+        source, "prompt", "gpt-image-2", "secret", on_attempt=events.append
+    )
+    assert sleeps == [2]
+    assert [event.status.value for event in events] == [
+        "running",
+        "retrying",
+        "running",
+        "succeeded",
+    ]
+    assert events[1].provider_request_id == "req_rate_limit"
+    assert events[1].retry_delay_ms == 2000

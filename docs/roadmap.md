@@ -1,15 +1,13 @@
 # Roadmap
 
-The core asynchronous multi-step workflow, polling boundary, continuation, progressive grid, and managed deletion are implemented in the second v2 slice.
+## Current v2 foundation
 
-Deferred scope:
+Sequential image editing, persistent History, continuation and deletion, versioned cost estimates, provider attempt telemetry, estimated budgets, stop-after-current, logical retry, and JSON/CSV telemetry exports.
 
-- Pause and resume
-- Cancelation
-- Branching
-- Per-step cost estimation and pricing snapshots
-- Partial image streaming
-- Advanced comparison modes and drift metrics
-- Video, GIF, WebP, ZIP, CSV, and report exports
-- Advanced history filtering
-- Quarantine reconciliation tooling
+## Next pull request
+
+Image comparison, perceptual drift analysis, and branching from arbitrary successful frames. Keep comparisons separate from provider billing estimates and preserve the logical iteration/attempt model.
+
+## Later
+
+Contact sheets and media exports, optional remote synchronization, user accounts, additional providers, and larger Artsen tool-hub integration remain deliberately out of scope.
