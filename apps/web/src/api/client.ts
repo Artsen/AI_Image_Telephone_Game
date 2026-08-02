@@ -1,12 +1,18 @@
 import {
   configSchema,
+  costEstimateSchema,
   deleteRunSchema,
   errorSchema,
   runListSchema,
   runSchema,
+  runTelemetrySchema,
+  retryStepSchema,
+  stopRunSchema,
   type Run,
   type DeleteRunResult,
   type RuntimeConfig,
+  type CostEstimate,
+  type RunTelemetry,
 } from "@image-telephone/contracts";
 import { z } from "zod";
 
@@ -41,6 +47,21 @@ export const api = {
       }),
       runSchema,
     ),
+  costEstimate: async (request: {
+    model: string;
+    size: string;
+    quality: string;
+    iterations: number;
+    completedCostMicroUsd?: number;
+  }): Promise<CostEstimate> =>
+    parse(
+      await fetch("/api/cost-estimates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      }),
+      costEstimateSchema,
+    ),
   startRun: async (id: string, key: string): Promise<Run> =>
     parse(
       await fetch(`/api/runs/${id}/start`, {
@@ -53,6 +74,8 @@ export const api = {
     id: string,
     additionalIterations: number,
     key: string,
+    budget: number | null,
+    removeBudget: boolean,
   ): Promise<Run> =>
     parse(
       await fetch(`/api/runs/${id}/continue`, {
@@ -61,10 +84,29 @@ export const api = {
           "Content-Type": "application/json",
           ...(key ? { "X-OpenAI-API-Key": key } : {}),
         },
-        body: JSON.stringify({ additionalIterations }),
+        body: JSON.stringify({
+          additionalIterations,
+          estimatedBudgetMicroUsd: budget,
+          removeBudget,
+        }),
       }),
       runSchema,
     ),
+  stopRun: async (id: string) =>
+    parse(
+      await fetch(`/api/runs/${id}/stop`, { method: "POST" }),
+      stopRunSchema,
+    ),
+  retryStep: async (id: string, index: number, key: string) =>
+    parse(
+      await fetch(`/api/runs/${id}/steps/${index}/retry`, {
+        method: "POST",
+        headers: key ? { "X-OpenAI-API-Key": key } : undefined,
+      }),
+      retryStepSchema,
+    ),
+  telemetry: async (id: string): Promise<RunTelemetry> =>
+    parse(await fetch(`/api/runs/${id}/telemetry`), runTelemetrySchema),
   deleteRun: async (id: string): Promise<DeleteRunResult> =>
     parse(
       await fetch(`/api/runs/${id}`, { method: "DELETE" }),

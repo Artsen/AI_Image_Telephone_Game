@@ -85,6 +85,20 @@ export function HistoryView({
                       steps
                     </span>
                     <span className="history-model">{run.model}</span>
+                    <span className="history-cost">
+                      Estimated cost {usd(run.estimatedCostUsd)}
+                      {run.estimatedBudgetUsd
+                        ? ` / ${usd(run.estimatedBudgetUsd)} limit`
+                        : ""}
+                    </span>
+                    <span className="history-duration">
+                      {formatDuration(run.totalLatencyMs)} /{" "}
+                      {run.steps.reduce(
+                        (total, step) => total + step.retryCount,
+                        0,
+                      )}{" "}
+                      retries
+                    </span>
                     <StatusBadge status={run.status} />
                     <ExternalLink size={17} aria-hidden="true" />
                   </button>
@@ -109,4 +123,18 @@ export function HistoryView({
       />
     </div>
   );
+}
+
+function usd(value: string) {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 3,
+  }).format(Number(value));
+}
+
+function formatDuration(value: number | null) {
+  if (value === null) return "-";
+  return value < 1000 ? `${value} ms` : `${(value / 1000).toFixed(1)} s`;
 }

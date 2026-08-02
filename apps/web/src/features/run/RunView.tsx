@@ -1,16 +1,27 @@
 import {
   Clock3,
   Download,
+  Clipboard,
+  FileJson,
+  FileSpreadsheet,
   History,
   ImageOff,
   KeyRound,
   LoaderCircle,
   Plus,
   RotateCcw,
+  Square,
   Trash2,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import type { Artifact, Run, RuntimeConfig } from "@image-telephone/contracts";
+import type {
+  Artifact,
+  CostEstimate,
+  Run,
+  RunTelemetry,
+  RuntimeConfig,
+} from "@image-telephone/contracts";
+import { api } from "../../api/client";
 import { DeleteRunDialog } from "../../components/DeleteRunDialog";
 import {
   Button,
@@ -33,6 +44,8 @@ export function RunView({
   error,
   onTemporaryKey,
   onContinue,
+  onStop,
+  onRetry,
   onDelete,
   onNew,
   onHistory,
@@ -43,7 +56,14 @@ export function RunView({
   busy: boolean;
   error: string | null;
   onTemporaryKey: (key: string) => void;
-  onContinue: (additionalIterations: number, key: string) => Promise<void>;
+  onContinue: (
+    additionalIterations: number,
+    key: string,
+    budget: number | null,
+    removeBudget: boolean,
+  ) => Promise<void>;
+  onStop: () => Promise<void>;
+  onRetry: (stepIndex: number, key: string) => Promise<void>;
   onDelete: (run: Run) => Promise<void>;
   onNew: () => void;
   onHistory: () => void;
@@ -52,6 +72,13 @@ export function RunView({
   const [additional, setAdditional] = useState(5);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [continuationEstimate, setContinuationEstimate] =
+    useState<CostEstimate | null>(null);
+  const [telemetry, setTelemetry] = useState<RunTelemetry | null>(null);
+  const [budgetMode, setBudgetMode] = useState<"keep" | "update" | "remove">(
+    "keep",
+  );
+  const [budgetValue, setBudgetValue] = useState("");
   const generated = useMemo(
     () => run?.artifacts.filter((item) => item.kind === "generated") ?? [],
     [run?.artifacts],
@@ -61,6 +88,29 @@ export function RunView({
   useEffect(() => {
     if (newestArtifactId) setSelectedId(newestArtifactId);
   }, [newestArtifactId]);
+  useEffect(() => {
+    if (!run) return;
+    void api
+      .telemetry(run.id)
+      .then(setTelemetry)
+      .catch(() => setTelemetry(null));
+  }, [run]);
+  useEffect(() => {
+    if (!run || !terminalStatuses.has(run.status)) return;
+    const timeout = window.setTimeout(() => {
+      void api
+        .costEstimate({
+          model: run.model,
+          size: run.size,
+          quality: run.quality,
+          iterations: additional,
+          completedCostMicroUsd: run.estimatedCostMicroUsd,
+        })
+        .then(setContinuationEstimate)
+        .catch(() => setContinuationEstimate(null));
+    }, 250);
+    return () => window.clearTimeout(timeout);
+  }, [additional, run]);
 
   if (!run)
     return (
@@ -137,11 +187,36 @@ export function RunView({
       {run.status === "failed" && (
         <Notice tone="error">
           Step {failedStep?.index ?? run.completedIterations + 1} stopped the
-          run: {failedStep?.errorMessage || "The generation failed."}
+          run: {failedStep?.errorMessage || "The generation failed."}{" "}
+          {failedStep && (
+            <Button
+              variant="secondary"
+              disabled={!canContinue}
+              onClick={() => void onRetry(failedStep.index, temporaryKey)}
+              icon={<RotateCcw size={16} />}
+            >
+              Retry iteration {failedStep.index}
+            </Button>
+          )}
+        </Notice>
+      )}
+      {run.stopReason === "estimatedBudgetReached" && (
+        <Notice tone="warning">
+          Run stopped before the next step because the estimated spending limit
+          was reached.
+        </Notice>
+      )}
+      {run.stopReason === "userRequested" && run.status === "canceled" && (
+        <Notice>
+          Run stopped after preserving the latest completed image.
         </Notice>
       )}
 
-      <section className="run-progress" aria-label="Run progress">
+      <section
+        className="run-progress"
+        aria-label="Run progress"
+        aria-live="polite"
+      >
         <div>
           <span>
             {active
@@ -157,6 +232,49 @@ export function RunView({
           <Clock3 size={14} /> {formatDuration(elapsed)} elapsed
           {active && <LoaderCircle className="spinner" size={14} />}
         </small>
+      </section>
+
+      <section className="run-control-strip" aria-label="Run controls">
+        <Metric label="Estimated run cost" value={usd(run.estimatedCostUsd)} />
+        <Metric
+          label="Estimated spending limit"
+          value={
+            run.estimatedBudgetUsd ? usd(run.estimatedBudgetUsd) : "No limit"
+          }
+        />
+        <Metric
+          label="Remaining steps"
+          value={String(run.requestedIterations - run.completedIterations)}
+        />
+        <Metric
+          label="Current attempt"
+          value={currentAttempt(run) ?? (active ? "Starting" : "None")}
+        />
+        {active && (
+          <Button
+            variant="secondary"
+            icon={<Square size={16} />}
+            disabled={busy || !!run.stopRequestedAt}
+            onClick={() => void onStop()}
+            aria-label={
+              run.status === "queued"
+                ? "Cancel queued run"
+                : "Stop after current step"
+            }
+          >
+            {run.stopRequestedAt
+              ? "Stopping after current step"
+              : run.status === "queued"
+                ? "Cancel queued run"
+                : "Stop after current step"}
+          </Button>
+        )}
+        {run.stopRequestedAt && run.status === "running" && (
+          <p>
+            Stopping after the current image finishes. No additional steps will
+            start.
+          </p>
+        )}
       </section>
 
       <section className="sequence-section">
@@ -238,6 +356,19 @@ export function RunView({
             <SectionHeader eyebrow="Telemetry" title="Selected frame" />
             <div className="metrics compact-metrics">
               <Metric label="Model" value={selectedStep?.model ?? "Original"} />
+              <Metric
+                label="Resolved model"
+                value={selectedStep?.resolvedModel ?? "Not returned"}
+              />
+              <Metric label="Quality" value={selectedStep?.quality ?? "-"} />
+              <Metric
+                label="Requested size"
+                value={selectedStep?.size ?? "-"}
+              />
+              <Metric
+                label="Output format"
+                value={selectedStep?.outputFormat ?? "-"}
+              />
               <Metric label="Dimensions" value={dimensions(selected)} />
               <Metric
                 label="File size"
@@ -257,12 +388,88 @@ export function RunView({
               />
               <Metric label="Total retries" value={String(totalRetries)} />
               <Metric
+                label="Run attempts"
+                value={String(telemetry?.totalAttempts ?? 0)}
+              />
+              <Metric
+                label="Attempt count"
+                value={String(selectedStep?.attempts.length ?? 0)}
+              />
+              <Metric
+                label="Estimated step cost"
+                value={
+                  selectedStep?.estimatedCostUsd
+                    ? usd(selectedStep.estimatedCostUsd)
+                    : "Unavailable"
+                }
+              />
+              <Metric
+                label="Cost basis"
+                value={costBasis(selectedStep?.costBasis)}
+              />
+              <Metric
+                label="Provider-reported usage"
+                value={usageLabel(selectedStep)}
+              />
+              <Metric
                 label="Run steps"
                 value={`${run.completedIterations} / ${run.requestedIterations}`}
               />
               <Metric label="Created" value={formatDate(run.createdAt)} />
               <Metric label="Completed" value={formatDate(run.completedAt)} />
             </div>
+            {selectedStep && (
+              <>
+                <div className="request-id-row">
+                  <span>Provider request ID</span>
+                  <code>
+                    {selectedStep.providerRequestId ?? "Not returned"}
+                  </code>
+                  {selectedStep.providerRequestId && (
+                    <Button
+                      variant="quiet"
+                      aria-label="Copy provider request ID"
+                      onClick={() =>
+                        void navigator.clipboard.writeText(
+                          selectedStep.providerRequestId ?? "",
+                        )
+                      }
+                      icon={<Clipboard size={15} />}
+                    >
+                      Copy
+                    </Button>
+                  )}
+                </div>
+                <details className="attempt-history">
+                  <summary>
+                    Attempt history ({selectedStep.attempts.length})
+                  </summary>
+                  {selectedStep.attempts.map((attempt) => (
+                    <div className="attempt-row" key={attempt.id}>
+                      <strong>Attempt {attempt.attemptNumber}</strong>
+                      <StatusBadge status={attempt.status} />
+                      <span>{formatDuration(attempt.latencyMs)}</span>
+                      <span>
+                        {attempt.providerRequestId ?? "No request ID"}
+                      </span>
+                      {attempt.retryReason && (
+                        <span>
+                          {attempt.retryReason} / {attempt.retryDelayMs ?? 0} ms
+                          delay
+                        </span>
+                      )}
+                      {attempt.errorMessage && (
+                        <span>{attempt.errorMessage}</span>
+                      )}
+                    </div>
+                  ))}
+                </details>
+                <details className="prompt-snapshot">
+                  <summary>Prompt snapshot</summary>
+                  <p>{selectedStep.promptSnapshot}</p>
+                </details>
+              </>
+            )}
           </Panel>
         </div>
       )}
@@ -277,6 +484,19 @@ export function RunView({
               : ", the source image"}
             .
           </p>
+          {continuationEstimate && (
+            <div className="continuation-estimate" aria-live="polite">
+              <span>Current estimated cost: {usd(run.estimatedCostUsd)}</span>
+              <span>
+                {additional} additional steps:{" "}
+                {formatEstimate(continuationEstimate)}
+              </span>
+              <strong>
+                New estimated total:{" "}
+                {usd(continuationEstimate.newEstimatedTotalUsd)}
+              </strong>
+            </div>
+          )}
           <div className="continue-controls">
             <Field label="Additional steps">
               <input
@@ -292,6 +512,29 @@ export function RunView({
                 }
               />
             </Field>
+            <Field label="Estimated spending limit">
+              <select
+                aria-label="Continuation budget action"
+                value={budgetMode}
+                onChange={(event) =>
+                  setBudgetMode(event.target.value as typeof budgetMode)
+                }
+              >
+                <option value="keep">Keep current limit</option>
+                <option value="update">Set or increase limit</option>
+                <option value="remove">Remove limit</option>
+              </select>
+            </Field>
+            {budgetMode === "update" && (
+              <Field label="New estimated spending limit (USD)">
+                <input
+                  aria-label="New estimated spending limit"
+                  inputMode="decimal"
+                  value={budgetValue}
+                  onChange={(event) => setBudgetValue(event.target.value)}
+                />
+              </Field>
+            )}
             {!config?.apiKeyConfigured && !config?.mockGeneration && (
               <Field label="Temporary OpenAI API key">
                 <div className="key-input">
@@ -310,7 +553,16 @@ export function RunView({
             <Button
               icon={<RotateCcw size={17} />}
               disabled={!canContinue}
-              onClick={() => void onContinue(additional, temporaryKey)}
+              onClick={() =>
+                void onContinue(
+                  additional,
+                  temporaryKey,
+                  budgetMode === "update" && budgetValue
+                    ? Math.round(Number(budgetValue) * 1_000_000)
+                    : null,
+                  budgetMode === "remove",
+                )
+              }
             >
               {busy ? "Queuing..." : `Add ${additional} steps`}
             </Button>
@@ -319,6 +571,20 @@ export function RunView({
       )}
 
       <div className="run-actions">
+        <a
+          className="button button-secondary"
+          href={`/api/runs/${run.id}/telemetry.json`}
+          download
+        >
+          <FileJson size={17} /> Export JSON
+        </a>
+        <a
+          className="button button-secondary"
+          href={`/api/runs/${run.id}/telemetry.csv`}
+          download
+        >
+          <FileSpreadsheet size={17} /> Export CSV
+        </a>
         <Button
           variant="secondary"
           icon={<History size={17} />}
@@ -342,8 +608,47 @@ export function RunView({
         onCancel={() => setConfirmDelete(false)}
         onConfirm={() => void confirmDeletion()}
       />
+      <p className="cost-disclaimer">
+        Cost values are estimates based on recorded usage and the app&apos;s
+        pricing catalog. Your OpenAI invoice is the billing source of truth.
+      </p>
     </div>
   );
+}
+
+function usd(value: string) {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 3,
+  }).format(Number(value));
+}
+function formatEstimate(estimate: CostEstimate) {
+  return estimate.totalEstimateUsd
+    ? usd(estimate.totalEstimateUsd)
+    : `${usd(estimate.minimumEstimateUsd)}-${usd(estimate.maximumEstimateUsd)}`;
+}
+function costBasis(value?: string | null) {
+  if (value === "providerUsage") return "Provider-reported usage";
+  if (value === "catalogEstimate") return "Pricing catalog estimate";
+  if (value === "mock") return "Mock";
+  return "Unavailable";
+}
+function usageLabel(step?: Run["steps"][number]) {
+  if (!step) return "Usage not returned by provider";
+  const values = [
+    step.usage.inputTextTokens,
+    step.usage.inputImageTokens,
+    step.usage.outputImageTokens,
+  ];
+  if (values.every((value) => value === null))
+    return "Usage not returned by provider";
+  return `${step.usage.totalTokens ?? values.reduce<number>((sum, value) => sum + (value ?? 0), 0)} tokens`;
+}
+function currentAttempt(run: Run) {
+  const attempt = run.steps.at(-1)?.attempts.at(-1);
+  return attempt ? `Attempt ${attempt.attemptNumber}: ${attempt.status}` : null;
 }
 
 function ArtifactTile({

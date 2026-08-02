@@ -16,6 +16,10 @@ const initialDraft: Draft = {
   model: "",
   key: "",
   iterations: 5,
+  size: "auto",
+  quality: "medium",
+  outputFormat: "png",
+  budget: "",
 };
 const activeStatuses = new Set(["queued", "running"]);
 
@@ -98,6 +102,14 @@ export default function App() {
     form.set("prompt", draft.prompt);
     form.set("model", draft.model);
     form.set("iterations", String(draft.iterations));
+    form.set("size", draft.size);
+    form.set("quality", draft.quality);
+    form.set("outputFormat", draft.outputFormat);
+    if (draft.budget)
+      form.set(
+        "estimatedBudgetMicroUsd",
+        String(Math.round(Number(draft.budget) * 1_000_000)),
+      );
     try {
       const created = await api.createRun(form);
       const queued = await api.startRun(created.id, draft.key);
@@ -112,14 +124,57 @@ export default function App() {
     }
   };
 
-  const continueRun = async (additionalIterations: number, key: string) => {
+  const continueRun = async (
+    additionalIterations: number,
+    key: string,
+    budget: number | null,
+    removeBudget: boolean,
+  ) => {
     if (!run) return;
     setBusy(true);
     setError(null);
     try {
-      const queued = await api.continueRun(run.id, additionalIterations, key);
+      const queued = await api.continueRun(
+        run.id,
+        additionalIterations,
+        key,
+        budget,
+        removeBudget,
+      );
       setRun(queued);
       setRuns((current) => upsert(current, queued));
+    } catch (caught) {
+      setError(message(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const stopRun = async () => {
+    if (!run) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.stopRun(run.id);
+      const updated = await api.run(run.id);
+      setRun(updated);
+      setRuns((current) => upsert(current, updated));
+    } catch (caught) {
+      setError(message(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const retryStep = async (index: number, key: string) => {
+    if (!run) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.retryStep(run.id, index, key);
+      const updated = await api.run(run.id);
+      setRun(updated);
+      setRuns((current) => upsert(current, updated));
     } catch (caught) {
       setError(message(caught));
     } finally {
@@ -194,6 +249,8 @@ export default function App() {
           error={error}
           onTemporaryKey={(key) => setDraft((value) => ({ ...value, key }))}
           onContinue={continueRun}
+          onStop={stopRun}
+          onRetry={retryStep}
           onDelete={deleteRun}
           onNew={() => navigate("new")}
           onHistory={() => navigate("history")}
