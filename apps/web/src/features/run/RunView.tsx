@@ -189,14 +189,32 @@ export function RunView({
           Step {failedStep?.index ?? run.completedIterations + 1} stopped the
           run: {failedStep?.errorMessage || "The generation failed."}{" "}
           {failedStep && (
-            <Button
-              variant="secondary"
-              disabled={!canContinue}
-              onClick={() => void onRetry(failedStep.index, temporaryKey)}
-              icon={<RotateCcw size={16} />}
-            >
-              Retry iteration {failedStep.index}
-            </Button>
+            <>
+              <Button
+                variant="secondary"
+                disabled={!canContinue}
+                onClick={() => void onRetry(failedStep.index, temporaryKey)}
+                icon={<RotateCcw size={16} />}
+              >
+                Retry iteration {failedStep.index}
+              </Button>
+              <details className="attempt-history failed-attempts">
+                <summary>
+                  Attempt history ({failedStep.attempts.length})
+                </summary>
+                {failedStep.attempts.map((attempt) => (
+                  <div className="attempt-row" key={attempt.id}>
+                    <strong>Attempt {attempt.attemptNumber}</strong>
+                    <StatusBadge status={attempt.status} />
+                    <span>{formatDuration(attempt.latencyMs)}</span>
+                    <span>{attempt.providerRequestId ?? "No request ID"}</span>
+                    {attempt.errorMessage && (
+                      <span>{attempt.errorMessage}</span>
+                    )}
+                  </div>
+                ))}
+              </details>
+            </>
           )}
         </Notice>
       )}

@@ -764,6 +764,9 @@ p {
 .prompt-snapshot {
   margin-top: 14px;
 }
+.failed-attempts {
+  width: 100%;
+}
 .attempt-row {
   display: grid;
   grid-template-columns: auto auto 1fr;
@@ -939,10 +942,9 @@ p {
 }
 .history-open {
   display: grid;
-  grid-template-columns: 54px minmax(
-      130px,
-      1fr
-    ) 80px 110px 150px 110px 80px 20px;
+  grid-template-columns:
+    54px minmax(130px, 1fr)
+    80px 110px 150px 110px 80px 20px;
   align-items: center;
   gap: 14px;
   padding: 11px;
