@@ -191,7 +191,9 @@ export function CompareView({
               setB(Math.max(0, (sequence?.frames.length ?? 1) - 1));
             }}
           >
-            Source / latest
+            {sequence?.driftBaseline === "firstGeneratedFrame"
+              ? "First generated / latest"
+              : "Source / latest"}
           </Button>
           <Button
             variant="secondary"
@@ -547,18 +549,18 @@ function DriftChart({ series }: { series: DriftSeries | null }) {
   if (!series || series.points.length < 2)
     return (
       <p className="empty-inline">
-        Run local analysis to calculate previous-frame and source drift.
+        Run local analysis to calculate previous-frame and baseline drift.
       </p>
     );
   const values = series.points.map(
-    (point) => point.source?.metrics.driftIndex ?? 0,
+    (point) => (point.baseline ?? point.source)?.metrics.driftIndex ?? 0,
   );
   return (
     <>
       <div
         className="drift-chart"
         role="img"
-        aria-label="Drift Index from source by frame"
+        aria-label="Drift Index from baseline by frame"
       >
         {values.map((value, index) => (
           <div key={series.points[index].frame.artifactId}>
@@ -573,8 +575,12 @@ function DriftChart({ series }: { series: DriftSeries | null }) {
             <tr>
               <th>Frame</th>
               <th>Previous drift</th>
-              <th>Source drift</th>
-              <th>SSIM from source</th>
+              <th>
+                {series.sequence.driftBaseline === "firstGeneratedFrame"
+                  ? "First-frame drift"
+                  : "Source drift"}
+              </th>
+              <th>SSIM from baseline</th>
             </tr>
           </thead>
           <tbody>
@@ -584,8 +590,15 @@ function DriftChart({ series }: { series: DriftSeries | null }) {
                   {point.frame.runName} / {point.frame.label}
                 </th>
                 <td>{point.previous?.metrics.driftIndex.toFixed(1) ?? "-"}</td>
-                <td>{point.source?.metrics.driftIndex.toFixed(1) ?? "-"}</td>
-                <td>{point.source?.metrics.ssim.toFixed(3) ?? "-"}</td>
+                <td>
+                  {(point.baseline ?? point.source)?.metrics.driftIndex.toFixed(
+                    1,
+                  ) ?? "-"}
+                </td>
+                <td>
+                  {(point.baseline ?? point.source)?.metrics.ssim.toFixed(3) ??
+                    "-"}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -632,6 +645,13 @@ function LineageTree({
             <GitBranch size={16} />
             <span>
               <strong>{item.name}</strong>
+              <span>
+                {item.originType === "textPrompt"
+                  ? "Prompt root"
+                  : item.originType === "branch"
+                    ? "Branch"
+                    : "Uploaded root"}
+              </span>
               <small>
                 {item.branchSourceFrameLabel
                   ? `from ${item.branchSourceRunNameSnapshot} / ${item.branchSourceFrameLabel}`
