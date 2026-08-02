@@ -102,6 +102,12 @@ class PricingService:
             "One output image per logical iteration.",
             "Input token usage is not estimated before the provider request.",
         ]
+        if request.originType.value == "textPrompt":
+            assumptions.append(
+                f"Operation mix: 1 generate and {max(0, request.iterations - 1)} edits."
+            )
+        else:
+            assumptions.append(f"Operation mix: {request.iterations} edits.")
         if request.size == "auto" or request.quality == "auto":
             assumptions.append("Auto settings are represented as a catalog range.")
         return CostEstimate(
@@ -129,19 +135,33 @@ class PricingService:
 
     def output_range(self, pricing: ModelPricing, size: str, quality: str) -> tuple[int, int]:
         sizes = {item for values in pricing.output_costs.values() for item in values}
+        custom_pixels: int | None = None
         if size != "auto" and size not in sizes:
-            raise public_error("validation_error", "The selected output size is not supported.")
+            try:
+                width, height = (int(value) for value in size.split("x"))
+                custom_pixels = width * height
+            except (TypeError, ValueError):
+                raise public_error(
+                    "validation_error", "The selected output size is not supported."
+                ) from None
         if quality != "auto" and quality not in pricing.output_costs:
             raise public_error("validation_error", "The selected quality is not supported.")
         qualities = (
             pricing.output_costs if quality == "auto" else {quality: pricing.output_costs[quality]}
         )
-        values = [
-            cost
-            for costs in qualities.values()
-            for candidate, cost in costs.items()
-            if size == "auto" or candidate == size
-        ]
+        if custom_pixels is None:
+            values = [
+                cost
+                for costs in qualities.values()
+                for candidate, cost in costs.items()
+                if size == "auto" or candidate == size
+            ]
+        else:
+            values = []
+            for costs in qualities.values():
+                square = costs["1024x1024"]
+                scaled = Decimal(square) * Decimal(custom_pixels) / Decimal(1024 * 1024)
+                values.append(int(scaled.quantize(Decimal("1"), rounding=ROUND_HALF_UP)))
         return min(values), max(values)
 
     def usage_cost(self, pricing: ModelPricing, usage: UsageTelemetry) -> int | None:

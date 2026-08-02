@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import inspect
 import time
 import uuid
 from pathlib import Path
@@ -9,8 +8,11 @@ from app.domain.models import (
     AttemptStatus,
     CostBasis,
     DeleteRunResponse,
+    GenerationOperation,
+    ImageGenerationSettings,
     RetryStepResponse,
     Run,
+    RunOriginType,
     RunStatus,
     StepStatus,
     StopRunResponse,
@@ -19,11 +21,12 @@ from app.domain.models import (
 from app.domain.state import can_transition_run
 from app.repositories.runs import RunRepository
 
+from .capabilities import legacy_settings, normalize_settings
 from .errors import AppError, public_error
 from .openai_adapter import (
-    MODELS,
     AttemptEvent,
     GenerationResult,
+    ImageGenerationRequest,
     MockImageAdapter,
     OpenAIImageAdapter,
 )
@@ -59,22 +62,18 @@ class GenerationService:
         quality: str = "medium",
         output_format: str = "png",
         estimated_budget_micro_usd: int | None = None,
+        settings: ImageGenerationSettings | None = None,
     ) -> Run:
-        capabilities = next((item for item in MODELS if item.id == model), None)
         if not 1 <= iterations <= 50:
             raise public_error("validation_error", "Choose between 1 and 50 iterations.")
         if not prompt.strip():
             raise public_error("validation_error", "A replication prompt is required.")
-        if capabilities is None:
-            raise public_error("validation_error", "The selected image model is not supported.")
-        if (
-            size not in capabilities.supportedSizes
-            or quality not in capabilities.supportedQualities
-        ):
-            raise public_error("validation_error", "The selected image settings are not supported.")
-        if output_format != "png":
-            raise public_error("validation_error", "PNG is the supported output format.")
-        pricing = self.pricing.resolve(model)
+        normalized = (
+            normalize_settings(settings)
+            if settings
+            else legacy_settings(model, size, quality, output_format)
+        )
+        pricing = self.pricing.resolve(normalized.model)
         source = self.storage.store_upload(upload, media_type)
         run_id = uuid.uuid4().hex
         lineage_id = f"lin_{run_id[:24]}"
@@ -87,6 +86,7 @@ class GenerationService:
                 "status": RunStatus.DRAFT.value,
                 "source_file_name": filename,
                 "source_artifact_id": source.artifact_id,
+                "origin_type": RunOriginType.UPLOADED_IMAGE.value,
                 "lineage_id": lineage_id,
                 "parent_run_id": None,
                 "branch_source_artifact_id": None,
@@ -96,11 +96,19 @@ class GenerationService:
                 "branch_source_frame_label": None,
                 "branched_at": None,
                 "prompt": prompt.strip(),
-                "model": model,
+                "initial_prompt": None,
+                "iteration_prompt": prompt.strip(),
+                "model": normalized.model,
                 "resolved_model": None,
-                "size": size,
-                "quality": quality,
-                "output_format": output_format,
+                "size": normalized.size,
+                "quality": normalized.quality,
+                "output_format": normalized.outputFormat,
+                "size_mode": normalized.sizeMode.value,
+                "width": normalized.width,
+                "height": normalized.height,
+                "output_compression": normalized.outputCompression,
+                "background": normalized.background,
+                "moderation": normalized.moderation,
                 "pricing_version": pricing.version,
                 "requested_iterations": iterations,
                 "completed_iterations": 0,
@@ -116,6 +124,72 @@ class GenerationService:
             },
         )
         self._insert_artifact(run_id, None, source, "source", filename)
+        return self._require_run(run_id)
+
+    def create_prompt_draft(
+        self,
+        name: str,
+        initial_prompt: str,
+        iteration_prompt: str,
+        iterations: int,
+        settings: ImageGenerationSettings,
+        estimated_budget_micro_usd: int | None = None,
+    ) -> Run:
+        if not 1 <= iterations <= 50:
+            raise public_error("validation_error", "Choose between 1 and 50 iterations.")
+        if not initial_prompt.strip():
+            raise public_error("validation_error", "An initial image prompt is required.")
+        if iterations > 1 and not iteration_prompt.strip():
+            raise public_error("validation_error", "An iteration prompt is required.")
+        normalized = normalize_settings(settings)
+        pricing = self.pricing.resolve(normalized.model)
+        run_id = uuid.uuid4().hex
+        created_at = now_iso()
+        self.repository.insert(
+            "runs",
+            {
+                "id": run_id,
+                "name": name.strip() or "Untitled prompt run",
+                "status": RunStatus.DRAFT.value,
+                "source_file_name": None,
+                "source_artifact_id": None,
+                "origin_type": RunOriginType.TEXT_PROMPT.value,
+                "lineage_id": f"lin_{run_id[:24]}",
+                "parent_run_id": None,
+                "branch_source_artifact_id": None,
+                "branch_source_run_id_snapshot": None,
+                "branch_source_run_name_snapshot": None,
+                "branch_source_step_index": None,
+                "branch_source_frame_label": None,
+                "branched_at": None,
+                "prompt": iteration_prompt.strip(),
+                "initial_prompt": initial_prompt.strip(),
+                "iteration_prompt": iteration_prompt.strip(),
+                "model": normalized.model,
+                "resolved_model": None,
+                "size": normalized.size,
+                "quality": normalized.quality,
+                "output_format": normalized.outputFormat,
+                "size_mode": normalized.sizeMode.value,
+                "width": normalized.width,
+                "height": normalized.height,
+                "output_compression": normalized.outputCompression,
+                "background": normalized.background,
+                "moderation": normalized.moderation,
+                "pricing_version": pricing.version,
+                "requested_iterations": iterations,
+                "completed_iterations": 0,
+                "created_at": created_at,
+                "started_at": None,
+                "completed_at": None,
+                "total_latency_ms": 0,
+                "estimated_cost_micro_usd": 0,
+                "estimated_budget_micro_usd": estimated_budget_micro_usd,
+                "stop_requested_at": None,
+                "stop_reason": None,
+                "stopped_at": None,
+            },
+        )
         return self._require_run(run_id)
 
     def queue_start(self, run_id: str, temporary_key: str | None) -> tuple[Run, str]:
@@ -307,14 +381,21 @@ class GenerationService:
             if existing is not None
             else self._latest_successful_artifact(run)
         )
-        if input_artifact is None:
+        operation = (
+            GenerationOperation.GENERATE
+            if step_index == 1 and run.originType is RunOriginType.TEXT_PROMPT
+            else GenerationOperation.EDIT
+        )
+        if operation is GenerationOperation.EDIT and input_artifact is None:
             raise public_error("storage_failure", "The saved logical input is unavailable.")
-        stored = self.repository.artifact_path(input_artifact.id)
-        if stored is None:
+        stored = self.repository.artifact_path(input_artifact.id) if input_artifact else None
+        if operation is GenerationOperation.EDIT and stored is None:
             raise public_error("storage_failure", "The continuation input is unavailable.")
         step_id = existing["id"] if existing is not None else uuid.uuid4().hex
         if existing is None:
-            self._create_step(run, step_id, step_index, input_artifact.id)
+            self._create_step(
+                run, step_id, step_index, input_artifact.id if input_artifact else None, operation
+            )
         current = self._require_run(run.id)
         if current.stopRequestedAt or not self._budget_admits(current):
             return
@@ -342,8 +423,11 @@ class GenerationService:
             step_row = self.repository.step_row(run.id, step_index)
             if step_row is None:
                 raise public_error("step_conflict", "The logical iteration is unavailable.")
-            result = self._call_adapter(step_row, stored[1], api_key)
-            generated = self.storage.store_generated(result.image_bytes)
+            result = self._call_adapter(step_row, stored[1] if stored else None, api_key)
+            media_type = {"png": "image/png", "jpeg": "image/jpeg", "webp": "image/webp"}[
+                step_row["output_format"]
+            ]
+            generated = self.storage.store_generated(result.image_bytes, media_type)
             latency = round((time.monotonic() - started) * 1000)
             completed_at = now_iso()
             self._insert_artifact(
@@ -351,7 +435,10 @@ class GenerationService:
                 step_id,
                 generated,
                 "generated",
-                f"{Path(run.sourceFileName).stem}-step-{step_index}.png",
+                (
+                    f"{Path(run.sourceFileName or run.name).stem}-step-{step_index}."
+                    f"{step_row['output_format']}"
+                ),
             )
             cost, basis, complete = self._result_cost(run, result)
             self.repository.transition(
@@ -427,7 +514,7 @@ class GenerationService:
                 },
             )
 
-    def _call_adapter(self, step_row, relative_path: str, api_key: str) -> GenerationResult:
+    def _call_adapter(self, step_row, relative_path: str | None, api_key: str) -> GenerationResult:
         step_id = step_row["id"]
         first_attempt = self.repository.next_attempt_number(step_id)
 
@@ -461,23 +548,35 @@ class GenerationService:
             else:
                 self.repository.update("generation_attempts", existing["id"], values)
 
-        parameters = inspect.signature(self.adapter.edit).parameters
-        if "on_attempt" in parameters:
-            return self.adapter.edit(
-                self.storage.resolve(relative_path),
-                step_row["prompt_snapshot"],
-                step_row["model"],
-                api_key,
-                size=step_row["size"],
-                quality=step_row["quality"],
-                output_format=step_row["output_format"],
-                on_attempt=record,
+        settings = ImageGenerationSettings(
+            model=step_row["model"],
+            quality=step_row["quality"],
+            sizeMode=step_row["size_mode"],
+            size=step_row["size"],
+            width=step_row["width"],
+            height=step_row["height"],
+            outputFormat=step_row["output_format"],
+            outputCompression=step_row["output_compression"],
+            background=step_row["background"],
+            moderation=step_row["moderation"],
+        )
+        request = ImageGenerationRequest(
+            GenerationOperation(step_row["operation"]),
+            step_row["prompt_snapshot"],
+            settings,
+            self.storage.resolve(relative_path) if relative_path else None,
+        )
+        if hasattr(self.adapter, "generate"):
+            return self.adapter.generate(request, api_key, on_attempt=record)
+        if request.operation is GenerationOperation.GENERATE:
+            raise public_error(
+                "provider_service", "The configured provider cannot generate prompt roots."
             )
         record(AttemptEvent(1, AttemptStatus.RUNNING, now_iso()))
         started = time.monotonic()
         try:
             result = self.adapter.edit(
-                self.storage.resolve(relative_path),
+                request.source,
                 step_row["prompt_snapshot"],
                 step_row["model"],
                 api_key,
@@ -502,7 +601,14 @@ class GenerationService:
             )
             raise
 
-    def _create_step(self, run: Run, step_id: str, index: int, input_artifact_id: str) -> None:
+    def _create_step(
+        self,
+        run: Run,
+        step_id: str,
+        index: int,
+        input_artifact_id: str | None,
+        operation: GenerationOperation,
+    ) -> None:
         self.repository.insert(
             "steps",
             {
@@ -512,12 +618,21 @@ class GenerationService:
                 "status": StepStatus.QUEUED.value,
                 "input_artifact_id": input_artifact_id,
                 "output_artifact_id": None,
+                "operation": operation.value,
                 "model": run.model,
                 "resolved_model": run.resolvedModel,
                 "size": run.size,
                 "quality": run.quality,
                 "output_format": run.outputFormat,
-                "prompt_snapshot": run.prompt,
+                "prompt_snapshot": run.initialPrompt
+                if operation is GenerationOperation.GENERATE
+                else run.iterationPrompt,
+                "size_mode": run.settings.sizeMode.value,
+                "width": run.settings.width,
+                "height": run.settings.height,
+                "output_compression": run.settings.outputCompression,
+                "background": run.settings.background,
+                "moderation": run.settings.moderation,
                 "latency_ms": None,
                 "retry_count": 0,
                 "error_code": None,
@@ -580,6 +695,8 @@ class GenerationService:
             if step.status is StepStatus.COMPLETED and step.outputArtifactId
         ]
         artifact_id = output_ids[-1] if output_ids else run.sourceArtifactId
+        if artifact_id is None and run.originType is RunOriginType.TEXT_PROMPT:
+            return None
         artifact = next((item for item in run.artifacts if item.id == artifact_id), None)
         if artifact is None:
             raise public_error("storage_failure", "The continuation input is unavailable.")
