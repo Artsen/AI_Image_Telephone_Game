@@ -30,6 +30,14 @@ export function HistoryView({
   onDelete: (run: Run) => Promise<void>;
 }) {
   const [deleteTarget, setDeleteTarget] = useState<Run | null>(null);
+  const [grouped, setGrouped] = useState(false);
+  const displayRuns = grouped
+    ? [...runs].sort((left, right) =>
+        left.lineageId === right.lineageId
+          ? left.createdAt.localeCompare(right.createdAt)
+          : left.lineageId.localeCompare(right.lineageId),
+      )
+    : runs;
   const confirmDelete = async () => {
     if (!deleteTarget) return;
     try {
@@ -50,7 +58,20 @@ export function HistoryView({
       </header>
       {error && <Notice tone="error">{error}</Notice>}
       <Panel>
-        <SectionHeader eyebrow={`${runs.length} saved`} title="Recent runs" />
+        <SectionHeader
+          eyebrow={`${runs.length} saved`}
+          title="Recent runs"
+          action={
+            <label className="history-group-toggle">
+              <input
+                type="checkbox"
+                checked={grouped}
+                onChange={(event) => setGrouped(event.target.checked)}
+              />
+              Group by lineage
+            </label>
+          }
+        />
         {runs.length === 0 ? (
           <EmptyState
             icon={<HistoryIcon />}
@@ -59,7 +80,7 @@ export function HistoryView({
           />
         ) : (
           <div className="history-list">
-            {runs.map((run) => {
+            {displayRuns.map((run, index) => {
               const thumbnail =
                 [...run.artifacts]
                   .reverse()
@@ -67,49 +88,63 @@ export function HistoryView({
                 run.sourceArtifact;
               const active =
                 run.status === "queued" || run.status === "running";
+              const startsLineage =
+                grouped &&
+                (index === 0 ||
+                  displayRuns[index - 1].lineageId !== run.lineageId);
               return (
-                <article key={run.id}>
-                  <button className="history-open" onClick={() => onOpen(run)}>
-                    <div className="history-thumb">
-                      {thumbnail && <img src={thumbnail.url} alt="" />}
-                    </div>
-                    <div className="history-details">
-                      <strong>{run.name}</strong>
-                      <span>
-                        <Clock3 size={14} />
-                        {new Date(run.createdAt).toLocaleString()}
+                <div className="history-row" key={run.id}>
+                  {startsLineage && (
+                    <h3 className="lineage-heading">
+                      Lineage {run.lineageId.slice(-8)}
+                    </h3>
+                  )}
+                  <article>
+                    <button
+                      className="history-open"
+                      onClick={() => onOpen(run)}
+                    >
+                      <div className="history-thumb">
+                        {thumbnail && <img src={thumbnail.url} alt="" />}
+                      </div>
+                      <div className="history-details">
+                        <strong>{run.name}</strong>
+                        <span>
+                          <Clock3 size={14} />
+                          {new Date(run.createdAt).toLocaleString()}
+                        </span>
+                      </div>
+                      <span className="history-progress">
+                        {run.completedIterations} / {run.requestedIterations}{" "}
+                        steps
                       </span>
-                    </div>
-                    <span className="history-progress">
-                      {run.completedIterations} / {run.requestedIterations}{" "}
-                      steps
-                    </span>
-                    <span className="history-model">{run.model}</span>
-                    <span className="history-cost">
-                      Estimated cost {usd(run.estimatedCostUsd)}
-                      {run.estimatedBudgetUsd
-                        ? ` / ${usd(run.estimatedBudgetUsd)} limit`
-                        : ""}
-                    </span>
-                    <span className="history-duration">
-                      {formatDuration(run.totalLatencyMs)} /{" "}
-                      {run.steps.reduce(
-                        (total, step) => total + step.retryCount,
-                        0,
-                      )}{" "}
-                      retries
-                    </span>
-                    <StatusBadge status={run.status} />
-                    <ExternalLink size={17} aria-hidden="true" />
-                  </button>
-                  <IconButton
-                    label={`Delete ${run.name}`}
-                    disabled={active || busy}
-                    onClick={() => setDeleteTarget(run)}
-                  >
-                    <Trash2 size={17} />
-                  </IconButton>
-                </article>
+                      <span className="history-model">{run.model}</span>
+                      <span className="history-cost">
+                        Estimated cost {usd(run.estimatedCostUsd)}
+                        {run.estimatedBudgetUsd
+                          ? ` / ${usd(run.estimatedBudgetUsd)} limit`
+                          : ""}
+                      </span>
+                      <span className="history-duration">
+                        {formatDuration(run.totalLatencyMs)} /{" "}
+                        {run.steps.reduce(
+                          (total, step) => total + step.retryCount,
+                          0,
+                        )}{" "}
+                        retries
+                      </span>
+                      <StatusBadge status={run.status} />
+                      <ExternalLink size={17} aria-hidden="true" />
+                    </button>
+                    <IconButton
+                      label={`Delete ${run.name}`}
+                      disabled={active || busy}
+                      onClick={() => setDeleteTarget(run)}
+                    >
+                      <Trash2 size={17} />
+                    </IconButton>
+                  </article>
+                </div>
               );
             })}
           </div>
@@ -117,12 +152,34 @@ export function HistoryView({
       </Panel>
       <DeleteRunDialog
         run={deleteTarget}
+        descendantCount={
+          deleteTarget ? countDescendants(runs, deleteTarget.id) : 0
+        }
         busy={busy}
         onCancel={() => setDeleteTarget(null)}
         onConfirm={() => void confirmDelete()}
       />
     </div>
   );
+}
+
+function countDescendants(runs: Run[], parentId: string) {
+  const descendants = new Set<string>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const run of runs) {
+      if (
+        run.parentRunId &&
+        (run.parentRunId === parentId || descendants.has(run.parentRunId)) &&
+        !descendants.has(run.id)
+      ) {
+        descendants.add(run.id);
+        changed = true;
+      }
+    }
+  }
+  return descendants.size;
 }
 
 function usd(value: string) {
