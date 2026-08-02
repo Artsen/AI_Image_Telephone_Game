@@ -5,6 +5,7 @@ import { PollingRunEvents } from "./api/run-events";
 import { AppShell, type View } from "./components/AppShell";
 import { HistoryView } from "./features/history/HistoryView";
 import { PrepareView, type Draft } from "./features/prepare/PrepareView";
+import { CompareView } from "./features/compare/CompareView";
 import { RunView } from "./features/run/RunView";
 
 const defaultPrompt =
@@ -215,6 +216,34 @@ export default function App() {
     setView("workspace");
   };
 
+  const openCompare = (selected: Run = run as Run) => {
+    if (selected) {
+      setRun(selected);
+      sessionStorage.setItem("image-telephone-run", selected.id);
+    }
+    setView("compare");
+    setError(null);
+  };
+
+  const startBranch = async (created: Run) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const queued = await api.startRun(created.id, draft.key);
+      setRun(queued);
+      setRuns((current) => upsert(current, queued));
+      sessionStorage.setItem("image-telephone-run", queued.id);
+      setView("workspace");
+    } catch (caught) {
+      setRun(created);
+      setRuns((current) => upsert(current, created));
+      setView("workspace");
+      setError(message(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <AppShell
       view={view}
@@ -240,6 +269,13 @@ export default function App() {
           onOpen={open}
           onDelete={deleteRun}
         />
+      ) : view === "compare" ? (
+        <CompareView
+          run={run}
+          runs={runs}
+          onSelectRun={openCompare}
+          onBranch={(created) => void startBranch(created)}
+        />
       ) : (
         <RunView
           run={run}
@@ -254,6 +290,7 @@ export default function App() {
           onDelete={deleteRun}
           onNew={() => navigate("new")}
           onHistory={() => navigate("history")}
+          onCompare={() => openCompare()}
         />
       )}
     </AppShell>

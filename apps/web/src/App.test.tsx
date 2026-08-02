@@ -409,6 +409,112 @@ describe("Image Telephone workspace", () => {
     ).toBeInTheDocument();
   });
 
+  it("compares lineage frames, switches modes, and opens branch settings", async () => {
+    const completed = { ...makeRun("completed", 2, 2), lineageId: "lineage-1" };
+    const frames = [source, artifact(1), artifact(2)].map((item, index) => ({
+      artifactId: item.id,
+      runId: completed.id,
+      runName: completed.name,
+      lineageId: "lineage-1",
+      stepIndex: index === 0 ? null : index,
+      label: index === 0 ? "Source" : `Step ${index}`,
+      kind: item.kind,
+      url: item.url,
+      width: item.width,
+      height: item.height,
+      createdAt: item.createdAt,
+    }));
+    restoreRun(completed);
+    (fetch as ReturnType<typeof vi.fn>).mockImplementation(
+      async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/config")) return Response.json(config);
+        if (url.endsWith("/api/runs")) return Response.json([completed]);
+        if (url.includes("/sequence"))
+          return Response.json({
+            scope: "lineagePath",
+            frames,
+            boundaries: [],
+            complete: true,
+            warnings: [],
+          });
+        if (url.endsWith("/lineage"))
+          return Response.json({
+            id: "lineage-1",
+            runs: [
+              {
+                id: completed.id,
+                name: completed.name,
+                status: completed.status,
+                lineageId: "lineage-1",
+                parentRunId: null,
+                branchSourceStepIndex: null,
+                branchSourceFrameLabel: null,
+                branchSourceRunNameSnapshot: null,
+                createdAt: completed.createdAt,
+                completedIterations: 2,
+                requestedIterations: 2,
+              },
+            ],
+          });
+        if (url.endsWith("/drift-series"))
+          return Response.json({
+            runId: completed.id,
+            sequence: {
+              scope: "lineagePath",
+              frames,
+              boundaries: [],
+              complete: true,
+              warnings: [],
+            },
+            points: frames.map((frame) => ({
+              frame,
+              previous: null,
+              source: null,
+            })),
+            job: null,
+          });
+        if (url.endsWith("/api/comparisons"))
+          return Response.json({
+            id: "comparison-1",
+            artifactAId: source.id,
+            artifactBId: artifact(2).id,
+            metrics: {
+              ssim: 0.75,
+              pHashDistance: 12,
+              pHashNormalized: 0.1875,
+              colorDistance: 0.2,
+              edgeSimilarity: 0.8,
+              meanAbsoluteDifference: 0.12,
+              driftIndex: 21.4,
+            },
+            metricVersion: "drift-v1",
+            normalizationVersion: "contain-512-srgb-gray-v1",
+            normalizedWidth: 512,
+            normalizedHeight: 512,
+            createdAt: "2026-08-01T12:01:00Z",
+            cached: false,
+          });
+        return Response.json(completed);
+      },
+    );
+    render(<App />);
+    await userEvent.click(
+      primaryNavigation().getByRole("button", { name: "Compare" }),
+    );
+    expect(await screen.findByText("Compare frames")).toBeVisible();
+    expect(await screen.findByText("21.4")).toBeVisible();
+    await userEvent.click(screen.getByRole("tab", { name: "overlay" }));
+    expect(screen.getByLabelText("B opacity 50%")).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Branch from B" }),
+    );
+    expect(screen.getByRole("dialog")).toHaveTextContent("Branch from Step 2");
+    expect(screen.getByLabelText("Added instructions")).toHaveValue(
+      "Replicate",
+    );
+  });
+
   it("renders normalized API errors", async () => {
     (fetch as ReturnType<typeof vi.fn>).mockImplementation(
       async (input: RequestInfo | URL, init?: RequestInit) => {

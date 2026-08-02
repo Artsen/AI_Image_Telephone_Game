@@ -7,11 +7,13 @@ export function DeleteRunDialog({
   busy,
   onCancel,
   onConfirm,
+  descendantCount = 0,
 }: {
   run: Run | null;
   busy: boolean;
   onCancel: () => void;
   onConfirm: () => void;
+  descendantCount?: number;
 }) {
   if (!run) return null;
   const fileCount = run.artifacts.length;
@@ -38,6 +40,14 @@ export function DeleteRunDialog({
           {run.steps.length === 1 ? "" : "s"} and {fileCount} managed file
           {fileCount === 1 ? "" : "s"}. This cannot be undone.
         </p>
+        {descendantCount > 0 && (
+          <p className="delete-lineage-warning">
+            {descendantCount} descendant run{descendantCount === 1 ? "" : "s"}{" "}
+            will remain. Their saved branch provenance and copied source images
+            are preserved, but this run will no longer open from the lineage
+            tree.
+          </p>
+        )}
         <footer>
           <Button variant="quiet" onClick={onCancel} disabled={busy}>
             Cancel

@@ -10,6 +10,7 @@ import {
   LoaderCircle,
   Plus,
   RotateCcw,
+  Scale,
   Square,
   Trash2,
 } from "lucide-react";
@@ -49,6 +50,7 @@ export function RunView({
   onDelete,
   onNew,
   onHistory,
+  onCompare,
 }: {
   run: Run | null;
   config: RuntimeConfig | null;
@@ -67,6 +69,7 @@ export function RunView({
   onDelete: (run: Run) => Promise<void>;
   onNew: () => void;
   onHistory: () => void;
+  onCompare: () => void;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [additional, setAdditional] = useState(5);
@@ -589,6 +592,13 @@ export function RunView({
       )}
 
       <div className="run-actions">
+        <Button
+          variant="secondary"
+          icon={<Scale size={17} />}
+          onClick={onCompare}
+        >
+          Compare and branch
+        </Button>
         <a
           className="button button-secondary"
           href={`/api/runs/${run.id}/telemetry.json`}

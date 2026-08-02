@@ -1,11 +1,12 @@
-import { History, Images, Plus } from "lucide-react";
+import { GitCompare, History, Images, Plus } from "lucide-react";
 import type { ReactNode } from "react";
 import { AppMark, Button, StatusBadge, ThemeControl } from "./ui";
 
-export type View = "new" | "workspace" | "history";
+export type View = "new" | "workspace" | "compare" | "history";
 const items = [
   { id: "new" as const, label: "New Run", icon: Plus },
   { id: "workspace" as const, label: "Workspace", icon: Images },
+  { id: "compare" as const, label: "Compare", icon: GitCompare },
   { id: "history" as const, label: "History", icon: History },
 ];
 

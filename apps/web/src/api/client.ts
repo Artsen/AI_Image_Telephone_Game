@@ -1,11 +1,16 @@
 import {
   configSchema,
+  comparisonSchema,
   costEstimateSchema,
   deleteRunSchema,
   errorSchema,
+  driftSeriesSchema,
+  lineageSchema,
+  localJobSchema,
   runListSchema,
   runSchema,
   runTelemetrySchema,
+  sequenceProjectionSchema,
   retryStepSchema,
   stopRunSchema,
   type Run,
@@ -13,6 +18,11 @@ import {
   type RuntimeConfig,
   type CostEstimate,
   type RunTelemetry,
+  type Comparison,
+  type DriftSeries,
+  type Lineage,
+  type LocalJob,
+  type SequenceProjection,
 } from "@image-telephone/contracts";
 import { z } from "zod";
 
@@ -111,5 +121,62 @@ export const api = {
     parse(
       await fetch(`/api/runs/${id}`, { method: "DELETE" }),
       deleteRunSchema,
+    ),
+  lineage: async (runId: string): Promise<Lineage> =>
+    parse(await fetch(`/api/runs/${runId}/lineage`), lineageSchema),
+  sequence: async (
+    runId: string,
+    scope: "run" | "lineagePath" = "lineagePath",
+  ): Promise<SequenceProjection> =>
+    parse(
+      await fetch(`/api/runs/${runId}/sequence?scope=${scope}`),
+      sequenceProjectionSchema,
+    ),
+  compare: async (
+    artifactAId: string,
+    artifactBId: string,
+  ): Promise<Comparison> =>
+    parse(
+      await fetch("/api/comparisons", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ artifactAId, artifactBId }),
+      }),
+      comparisonSchema,
+    ),
+  branch: async (
+    runId: string,
+    request: {
+      artifactId: string;
+      name: string;
+      prompt: string;
+      model: string;
+      size: string;
+      quality: string;
+      outputFormat: string;
+      iterations: number;
+    },
+  ): Promise<Run> =>
+    parse(
+      await fetch(`/api/runs/${runId}/branches`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      }),
+      runSchema,
+    ),
+  startDrift: async (runId: string): Promise<LocalJob> =>
+    parse(
+      await fetch(`/api/runs/${runId}/drift-analysis`, { method: "POST" }),
+      localJobSchema,
+    ),
+  driftSeries: async (runId: string): Promise<DriftSeries> =>
+    parse(await fetch(`/api/runs/${runId}/drift-series`), driftSeriesSchema),
+  localJob: async (jobId: string): Promise<LocalJob> =>
+    parse(await fetch(`/api/local-jobs/${jobId}`), localJobSchema),
+  cancelLocalJob: async (jobId: string): Promise<LocalJob> =>
+    parse(
+      await fetch(`/api/local-jobs/${jobId}/cancel`, { method: "POST" }),
+      localJobSchema,
     ),
 };

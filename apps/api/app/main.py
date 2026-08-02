@@ -15,13 +15,19 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 
 from app.config import Settings
 from app.domain.models import (
+    BranchRunRequest,
+    ComparisonAnalysis,
+    ComparisonRequest,
     ContinueRunRequest,
     CostEstimate,
     CostEstimateRequest,
     DeleteRunResponse,
+    DriftSeries,
     ErrorDetail,
     ErrorResponse,
     Health,
+    Lineage,
+    LocalAnalysisJob,
     Readiness,
     ReadinessCheck,
     Run,
@@ -29,16 +35,21 @@ from app.domain.models import (
     RunStatusResponse,
     RunTelemetry,
     RuntimeConfiguration,
+    SequenceProjection,
     Step,
     StopRunResponse,
     TelemetryExport,
     ToolManifest,
 )
+from app.repositories.analysis import AnalysisRepository
 from app.repositories.database import Database, DatabaseError
 from app.repositories.runs import RunRepository
+from app.services.analysis_jobs import AnalysisJobService
+from app.services.comparison import ComparisonService
 from app.services.errors import AppError, public_error
 from app.services.generation import GenerationService
 from app.services.jobs import RunJobRunner
+from app.services.lineage import LineageService
 from app.services.openai_adapter import MODELS, MockImageAdapter, OpenAIImageAdapter
 from app.services.pricing import PricingService
 from app.services.storage import MEDIA_TYPES, StorageService
@@ -57,6 +68,7 @@ def create_app(
     storage = StorageService(data_root, runtime.max_upload_bytes)
     database = Database(data_root / "image-telephone.sqlite3")
     repository = RunRepository(database)
+    analysis_repository = AnalysisRepository(database)
     provider = adapter or (
         MockImageAdapter(
             runtime.image_telephone_mock_delay_ms,
@@ -72,14 +84,19 @@ def create_app(
         repository, storage, provider, runtime.openai_api_key, pricing
     )
     repository.recover_interrupted()
+    repository.recover_local_jobs()
     job_runner = (
         runner_factory(service.execute) if runner_factory else RunJobRunner(service.execute)
     )
+    lineage = LineageService(repository, storage, pricing)
+    comparisons = ComparisonService(repository, analysis_repository, storage)
+    analysis_jobs = AnalysisJobService(analysis_repository, lineage, comparisons)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         yield
         job_runner.shutdown()  # type: ignore[attr-defined]
+        analysis_jobs.shutdown()
 
     app = FastAPI(title="Image Telephone API", version=VERSION, lifespan=lifespan)
     app.add_middleware(
@@ -99,6 +116,9 @@ def create_app(
         job_runner,
     )
     app.state.pricing_service, app.state.telemetry_service = pricing, telemetry
+    app.state.lineage_service = lineage
+    app.state.comparison_service = comparisons
+    app.state.analysis_job_service = analysis_jobs
 
     @app.exception_handler(AppError)
     async def app_error_handler(request: Request, error: AppError) -> JSONResponse:
@@ -204,6 +224,10 @@ def create_app(
                 "telemetry.export",
                 "budget.estimate",
                 "artifact.download",
+                "lineage.branch",
+                "lineage.sequence",
+                "comparison.local",
+                "drift.analysis",
             ],
             apiVersion="v1",
             healthEndpoint="/health",
@@ -326,6 +350,44 @@ def create_app(
         if not job_runner.submit(run_id, api_key):  # type: ignore[attr-defined]
             raise public_error("run_active", "This run already has an active worker.")
         return queued
+
+    @app.post("/api/runs/{run_id}/branches", response_model=Run, status_code=201)
+    def create_branch(run_id: str, request: BranchRunRequest) -> Run:
+        return lineage.create_branch(run_id, request)
+
+    @app.get("/api/runs/{run_id}/lineage", response_model=Lineage)
+    def get_run_lineage(run_id: str) -> Lineage:
+        return lineage.lineage(get_run(run_id).lineageId)
+
+    @app.get("/api/lineages/{lineage_id}", response_model=Lineage)
+    def get_lineage(lineage_id: str) -> Lineage:
+        return lineage.lineage(lineage_id)
+
+    @app.get("/api/runs/{run_id}/sequence", response_model=SequenceProjection)
+    def get_sequence(run_id: str, scope: str = "run") -> SequenceProjection:
+        return lineage.sequence(run_id, scope)
+
+    @app.post("/api/comparisons", response_model=ComparisonAnalysis)
+    def compare(request: ComparisonRequest) -> ComparisonAnalysis:
+        return comparisons.compare(request.artifactAId, request.artifactBId)
+
+    @app.post("/api/runs/{run_id}/drift-analysis", response_model=LocalAnalysisJob, status_code=202)
+    def start_drift_analysis(run_id: str) -> LocalAnalysisJob:
+        get_run(run_id)
+        return analysis_jobs.start(run_id)
+
+    @app.get("/api/runs/{run_id}/drift-series", response_model=DriftSeries)
+    def get_drift_series(run_id: str) -> DriftSeries:
+        get_run(run_id)
+        return analysis_jobs.series(run_id)
+
+    @app.get("/api/local-jobs/{job_id}", response_model=LocalAnalysisJob)
+    def get_local_job(job_id: str) -> LocalAnalysisJob:
+        return analysis_jobs.get(job_id)
+
+    @app.post("/api/local-jobs/{job_id}/cancel", response_model=LocalAnalysisJob)
+    def cancel_local_job(job_id: str) -> LocalAnalysisJob:
+        return analysis_jobs.cancel(job_id)
 
     @app.post("/api/runs/{run_id}/stop", response_model=StopRunResponse)
     def stop_run(run_id: str) -> StopRunResponse:

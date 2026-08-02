@@ -77,6 +77,7 @@ class GenerationService:
         pricing = self.pricing.resolve(model)
         source = self.storage.store_upload(upload, media_type)
         run_id = uuid.uuid4().hex
+        lineage_id = f"lin_{run_id[:24]}"
         created_at = now_iso()
         self.repository.insert(
             "runs",
@@ -86,6 +87,14 @@ class GenerationService:
                 "status": RunStatus.DRAFT.value,
                 "source_file_name": filename,
                 "source_artifact_id": source.artifact_id,
+                "lineage_id": lineage_id,
+                "parent_run_id": None,
+                "branch_source_artifact_id": None,
+                "branch_source_run_id_snapshot": None,
+                "branch_source_run_name_snapshot": None,
+                "branch_source_step_index": None,
+                "branch_source_frame_label": None,
+                "branched_at": None,
                 "prompt": prompt.strip(),
                 "model": model,
                 "resolved_model": None,

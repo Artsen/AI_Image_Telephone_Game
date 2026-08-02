@@ -6,7 +6,7 @@
 flowchart LR
   User[Local user] --> Web[React workspace]
   Web -->|Validated JSON and multipart| API[FastAPI public boundary]
-  API --> Services[Generation and telemetry services]
+  API --> Services[Generation, lineage, and analysis services]
   Services --> Pricing[Versioned pricing catalog]
   Services --> Provider[OpenAI image edit API]
   Services --> Storage[Managed data storage]
@@ -57,13 +57,34 @@ erDiagram
   STEP ||--o| ARTIFACT : produces
   STEP }o--|| ARTIFACT : consumes
   STEP ||--o{ GENERATION_ATTEMPT : records
+  RUN ||--o{ RUN : branches
+  ARTIFACT ||--o{ COMPARISON : side_A
+  ARTIFACT ||--o{ COMPARISON : side_B
+  RUN ||--o{ LOCAL_JOB : analyzes
 ```
 
 A run owns an ordered sequence. A step index is one logical telephone iteration; provider and user retries add attempts to that step rather than duplicate result frames. Step settings and pricing versions are snapshotted. Artifacts store display metadata and an internal relative storage path; public responses expose IDs and API URLs only.
 
+Lineages are stable run groups rather than derived trees. Branches physically copy the selected successful artifact through `StorageService`, then snapshot their source provenance. Sequence projection is deterministic and shared by Compare, drift jobs, and future exports. Parent deletion sets live parent references to null while retaining snapshots and descendant files.
+
+## Perceptual analysis
+
+Analysis normalizes each image to a 512 x 512 RGB canvas using Lanczos contain scaling, centered on neutral gray. Luminance drives SSIM, pHash, and edge comparison. Color histograms and RGB mean absolute difference use the same normalized canvas.
+
+The versioned `drift-v1` index is:
+
+```text
+100 * (0.40 * (1 - SSIM)
+     + 0.25 * pHashNormalized
+     + 0.20 * colorDistance
+     + 0.15 * (1 - edgeSimilarity))
+```
+
+Normalization is versioned as `contain-512-srgb-gray-v1`. Comparisons are durable and unique per canonical artifact pair plus both versions. Local drift jobs calculate each lineage frame against its predecessor and root source, reuse cached rows, expose partial results, honor cancellation between pairs, and do not enter the provider adapter.
+
 ## Recovery
 
-Workers are process-local and runs continue independently of browser navigation or refresh. On startup, active attempts and steps become safely interrupted. Runs with a persisted stop request become canceled; other queued/running runs become failed. Paid work never automatically restarts. Completed outputs, costs, usage, and attempt history remain intact.
+Workers are process-local and runs continue independently of browser navigation or refresh. On startup, active attempts and steps become safely interrupted. Runs with a persisted stop request become canceled; other queued/running runs become failed. Paid work never automatically restarts. Local analysis jobs also become explicitly failed after interruption and can be restarted without recomputing cached comparisons. Completed outputs, costs, usage, and attempt history remain intact.
 
 ## Boundaries
 

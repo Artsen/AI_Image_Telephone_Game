@@ -8,8 +8,8 @@ export default defineConfig({
   webServer: [
     {
       command:
-        "node scripts/python.mjs -m uvicorn app.main:app --app-dir apps/api --host 127.0.0.1 --port 8000",
-      url: "http://127.0.0.1:8000/ready",
+        "node scripts/python.mjs -m uvicorn app.main:app --app-dir apps/api --host 127.0.0.1 --port 8011",
+      url: "http://127.0.0.1:8011/ready",
       env: {
         ...process.env,
         IMAGE_TELEPHONE_MOCK_GENERATION: "true",
@@ -22,6 +22,7 @@ export default defineConfig({
       command:
         "npm run build --workspace apps/web && npm exec vite preview --workspace apps/web -- --host 127.0.0.1 --port 4173",
       url: "http://127.0.0.1:4173",
+      env: { ...process.env, IMAGE_TELEPHONE_API_PORT: "8011" },
       reuseExistingServer: false,
     },
   ],

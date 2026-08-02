@@ -21,7 +21,7 @@ test("run three steps, append two, refresh, and delete", async ({
   await page.getByLabel("Output size").selectOption("1024x1024");
   await page.getByLabel("Quality").selectOption("low");
   await page.getByLabel("Estimated spending limit").fill("1.00");
-  await expect(page.getByText("Mock estimate")).toBeVisible();
+  await expect(page.getByText("Mock estimate", { exact: true })).toBeVisible();
   await expect(page.getByText("$0.00").first()).toBeVisible();
   await page.getByRole("button", { name: "Start 3-step run" }).click();
 
@@ -98,6 +98,54 @@ test("stop after current step, preserve output, and continue", async ({
   await expect(
     page.getByRole("region", { name: "Run progress" }),
   ).toContainText("4 of 4 complete");
+});
+
+test("compare, analyze drift, and generate an independent branch", async ({
+  page,
+}, testInfo) => {
+  const runName = `Branch workflow ${testInfo.project.name}-${Date.now()}`;
+  await page.goto("/");
+  await page
+    .locator("input[type=file]")
+    .setInputFiles(path.join(process.cwd(), "e2e", "fixtures", "source.png"));
+  await page.getByLabel("Run name").fill(runName);
+  await page.getByRole("spinbutton", { name: "Iterations" }).fill("2");
+  await page.getByRole("button", { name: "Start 2-step run" }).click();
+  await expect(
+    page.getByRole("region", { name: "Run progress" }),
+  ).toContainText("2 of 2 complete");
+  await page.getByRole("button", { name: "Compare and branch" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Compare frames" }),
+  ).toBeVisible();
+  await expect(page.getByText("Drift Index", { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "wipe" }).click();
+  await expect(page.getByLabel(/Wipe 50%/)).toBeVisible();
+  await page.getByRole("button", { name: "Analyze sequence" }).click();
+  await expect(
+    page.getByRole("columnheader", { name: "Source drift" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Branch from B" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Branch from Step 2");
+  await dialog.getByLabel("Run name").fill(`${runName} child`);
+  await dialog
+    .getByLabel("Added instructions")
+    .fill("Preserve the layout and use cooler colors.");
+  await dialog.getByLabel("Iterations").fill("1");
+  await dialog.getByRole("button", { name: "Create branch" }).click();
+  await expect(
+    page.getByRole("heading", { name: `${runName} child` }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Run progress" }),
+  ).toContainText("1 of 1 complete");
+  await page.getByRole("button", { name: "Compare and branch" }).click();
+  await expect(page.getByText(`from ${runName} / Step 2`)).toBeVisible();
+  await testInfo.attach("branch-comparison", {
+    body: await page.screenshot({ fullPage: true }),
+    contentType: "image/png",
+  });
 });
 
 test("retry a failed logical iteration with mocked API contracts", async ({

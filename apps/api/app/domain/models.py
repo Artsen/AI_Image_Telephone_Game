@@ -38,6 +38,14 @@ class AttemptStatus(StrEnum):
     RETRYING = "retrying"
 
 
+class LocalJobStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELED = "canceled"
+
+
 class CostBasis(StrEnum):
     PROVIDER_USAGE = "providerUsage"
     CATALOG_ESTIMATE = "catalogEstimate"
@@ -121,6 +129,14 @@ class Run(Contract):
     status: RunStatus
     sourceFileName: str
     sourceArtifactId: str
+    lineageId: str
+    parentRunId: str | None = None
+    branchSourceArtifactId: str | None = None
+    branchSourceRunIdSnapshot: str | None = None
+    branchSourceRunNameSnapshot: str | None = None
+    branchSourceStepIndex: int | None = None
+    branchSourceFrameLabel: str | None = None
+    branchedAt: str | None = None
     prompt: str
     model: str
     resolvedModel: str | None = None
@@ -327,3 +343,118 @@ class DeleteRunResponse(Contract):
     deleted: bool
     deletedFiles: int
     cleanupPending: bool
+
+
+class FrameReference(Contract):
+    artifactId: str
+    runId: str
+    runName: str
+    lineageId: str
+    stepIndex: int | None = None
+    label: str
+    kind: str
+    url: str
+    width: int
+    height: int
+    createdAt: str
+
+
+class SequenceBoundary(Contract):
+    afterFrameIndex: int
+    childRunId: str
+    childRunName: str
+    sourceLabel: str
+
+
+class SequenceProjection(Contract):
+    scope: str
+    frames: list[FrameReference]
+    boundaries: list[SequenceBoundary] = Field(default_factory=list)
+    complete: bool = True
+    warnings: list[str] = Field(default_factory=list)
+
+
+class LineageRun(Contract):
+    id: str
+    name: str
+    status: RunStatus
+    lineageId: str
+    parentRunId: str | None
+    branchSourceStepIndex: int | None
+    branchSourceFrameLabel: str | None
+    branchSourceRunNameSnapshot: str | None
+    createdAt: str
+    completedIterations: int
+    requestedIterations: int
+
+
+class Lineage(Contract):
+    id: str
+    runs: list[LineageRun]
+
+
+class BranchRunRequest(Contract):
+    artifactId: str
+    name: str | None = None
+    prompt: str | None = None
+    model: str | None = None
+    size: str | None = None
+    quality: str | None = None
+    outputFormat: str | None = None
+    iterations: int = Field(default=5, ge=1, le=50)
+    estimatedBudgetMicroUsd: int | None = Field(default=None, ge=0)
+
+
+class ComparisonRequest(Contract):
+    artifactAId: str
+    artifactBId: str
+
+
+class DriftMetrics(Contract):
+    ssim: float
+    pHashDistance: int
+    pHashNormalized: float
+    colorDistance: float
+    edgeSimilarity: float
+    meanAbsoluteDifference: float
+    driftIndex: float
+
+
+class ComparisonAnalysis(Contract):
+    id: str
+    artifactAId: str
+    artifactBId: str
+    metrics: DriftMetrics
+    metricVersion: str
+    normalizationVersion: str
+    normalizedWidth: int
+    normalizedHeight: int
+    createdAt: str
+    cached: bool = False
+
+
+class LocalAnalysisJob(Contract):
+    id: str
+    runId: str
+    kind: str
+    status: LocalJobStatus
+    totalItems: int
+    completedItems: int
+    errorMessage: str | None = None
+    cancelRequestedAt: str | None = None
+    createdAt: str
+    startedAt: str | None = None
+    completedAt: str | None = None
+
+
+class DriftPoint(Contract):
+    frame: FrameReference
+    previous: ComparisonAnalysis | None = None
+    source: ComparisonAnalysis | None = None
+
+
+class DriftSeries(Contract):
+    runId: str
+    sequence: SequenceProjection
+    points: list[DriftPoint]
+    job: LocalAnalysisJob | None = None

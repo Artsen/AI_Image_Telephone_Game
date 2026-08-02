@@ -98,6 +98,14 @@ export const runSchema = z
     ]),
     sourceFileName: z.string(),
     sourceArtifactId: z.string(),
+    lineageId: z.string().default(""),
+    parentRunId: z.string().nullable().default(null),
+    branchSourceArtifactId: z.string().nullable().default(null),
+    branchSourceRunIdSnapshot: z.string().nullable().default(null),
+    branchSourceRunNameSnapshot: z.string().nullable().default(null),
+    branchSourceStepIndex: z.number().int().nullable().default(null),
+    branchSourceFrameLabel: z.string().nullable().default(null),
+    branchedAt: z.iso.datetime().nullable().default(null),
     prompt: z.string(),
     model: z.string(),
     resolvedModel: z.string().nullable().default(null),
@@ -163,6 +171,112 @@ export const errorSchema = z
   })
   .strict();
 export const runListSchema = z.array(runSchema);
+export const frameReferenceSchema = z
+  .object({
+    artifactId: z.string(),
+    runId: z.string(),
+    runName: z.string(),
+    lineageId: z.string(),
+    stepIndex: z.number().int().nullable(),
+    label: z.string(),
+    kind: z.string(),
+    url: z.string(),
+    width: z.number().int(),
+    height: z.number().int(),
+    createdAt: z.iso.datetime(),
+  })
+  .strict();
+export const sequenceProjectionSchema = z
+  .object({
+    scope: z.string(),
+    frames: z.array(frameReferenceSchema),
+    boundaries: z.array(
+      z
+        .object({
+          afterFrameIndex: z.number().int(),
+          childRunId: z.string(),
+          childRunName: z.string(),
+          sourceLabel: z.string(),
+        })
+        .strict(),
+    ),
+    complete: z.boolean(),
+    warnings: z.array(z.string()),
+  })
+  .strict();
+export const lineageRunSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    status: runSchema.shape.status,
+    lineageId: z.string(),
+    parentRunId: z.string().nullable(),
+    branchSourceStepIndex: z.number().int().nullable(),
+    branchSourceFrameLabel: z.string().nullable(),
+    branchSourceRunNameSnapshot: z.string().nullable(),
+    createdAt: z.iso.datetime(),
+    completedIterations: z.number().int(),
+    requestedIterations: z.number().int(),
+  })
+  .strict();
+export const lineageSchema = z
+  .object({ id: z.string(), runs: z.array(lineageRunSchema) })
+  .strict();
+export const comparisonSchema = z
+  .object({
+    id: z.string(),
+    artifactAId: z.string(),
+    artifactBId: z.string(),
+    metrics: z
+      .object({
+        ssim: z.number(),
+        pHashDistance: z.number().int(),
+        pHashNormalized: z.number(),
+        colorDistance: z.number(),
+        edgeSimilarity: z.number(),
+        meanAbsoluteDifference: z.number(),
+        driftIndex: z.number(),
+      })
+      .strict(),
+    metricVersion: z.string(),
+    normalizationVersion: z.string(),
+    normalizedWidth: z.number().int(),
+    normalizedHeight: z.number().int(),
+    createdAt: z.iso.datetime(),
+    cached: z.boolean(),
+  })
+  .strict();
+export const localJobSchema = z
+  .object({
+    id: z.string(),
+    runId: z.string(),
+    kind: z.string(),
+    status: z.enum(["queued", "running", "completed", "failed", "canceled"]),
+    totalItems: z.number().int(),
+    completedItems: z.number().int(),
+    errorMessage: z.string().nullable(),
+    cancelRequestedAt: z.iso.datetime().nullable(),
+    createdAt: z.iso.datetime(),
+    startedAt: z.iso.datetime().nullable(),
+    completedAt: z.iso.datetime().nullable(),
+  })
+  .strict();
+export const driftSeriesSchema = z
+  .object({
+    runId: z.string(),
+    sequence: sequenceProjectionSchema,
+    points: z.array(
+      z
+        .object({
+          frame: frameReferenceSchema,
+          previous: comparisonSchema.nullable(),
+          source: comparisonSchema.nullable(),
+        })
+        .strict(),
+    ),
+    job: localJobSchema.nullable(),
+  })
+  .strict();
 export const runStatusSchema = z
   .object({
     runId: z.string(),
@@ -288,6 +402,12 @@ export const runTelemetrySchema = z
   .strict();
 export type Artifact = z.infer<typeof artifactSchema>;
 export type Run = z.infer<typeof runSchema>;
+export type FrameReference = z.infer<typeof frameReferenceSchema>;
+export type SequenceProjection = z.infer<typeof sequenceProjectionSchema>;
+export type Lineage = z.infer<typeof lineageSchema>;
+export type Comparison = z.infer<typeof comparisonSchema>;
+export type LocalJob = z.infer<typeof localJobSchema>;
+export type DriftSeries = z.infer<typeof driftSeriesSchema>;
 export type RuntimeConfig = z.infer<typeof configSchema>;
 export type RunStatusDetails = z.infer<typeof runStatusSchema>;
 export type DeleteRunResult = z.infer<typeof deleteRunSchema>;

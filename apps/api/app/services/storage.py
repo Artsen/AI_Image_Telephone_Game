@@ -58,6 +58,16 @@ class StorageService:
     def store_generated(self, data: bytes, media_type: str = "image/png") -> StoredImage:
         return self._store_bytes(data, "generated", media_type)
 
+    def copy_as_source(self, source_path: str, media_type: str) -> StoredImage:
+        """Create an independently owned source artifact inside managed storage."""
+        source = self.resolve(source_path)
+        try:
+            return self._store_bytes(source.read_bytes(), "sources", media_type)
+        except OSError as error:
+            raise public_error(
+                "storage_failure", "The branch source could not be copied."
+            ) from error
+
     def _store_bytes(self, data: bytes, directory: str, media_type: str) -> StoredImage:
         try:
             with Image.open(io.BytesIO(data)) as image:

@@ -14,7 +14,11 @@ CREATE TABLE IF NOT EXISTS runs (
  resolved_model TEXT, size TEXT NOT NULL DEFAULT 'auto', quality TEXT NOT NULL DEFAULT 'medium',
  output_format TEXT NOT NULL DEFAULT 'png', pricing_version TEXT,
  estimated_cost_micro_usd INTEGER NOT NULL DEFAULT 0, estimated_budget_micro_usd INTEGER,
- stop_requested_at TEXT, stop_reason TEXT, stopped_at TEXT
+ stop_requested_at TEXT, stop_reason TEXT, stopped_at TEXT,
+ lineage_id TEXT NOT NULL, parent_run_id TEXT REFERENCES runs(id) ON DELETE SET NULL,
+ branch_source_artifact_id TEXT, branch_source_run_id_snapshot TEXT,
+ branch_source_run_name_snapshot TEXT, branch_source_step_index INTEGER,
+ branch_source_frame_label TEXT, branched_at TEXT
 );
 CREATE TABLE IF NOT EXISTS steps (
  id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -43,10 +47,27 @@ CREATE TABLE IF NOT EXISTS artifacts (
  size_bytes INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
  storage_path TEXT NOT NULL, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS comparisons (
+ id TEXT PRIMARY KEY, artifact_a_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+ artifact_b_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+ metric_version TEXT NOT NULL, normalization_version TEXT NOT NULL,
+ normalized_width INTEGER NOT NULL, normalized_height INTEGER NOT NULL,
+ ssim REAL NOT NULL, phash_distance INTEGER NOT NULL, phash_normalized REAL NOT NULL,
+ color_distance REAL NOT NULL, edge_similarity REAL NOT NULL,
+ mean_absolute_difference REAL NOT NULL, drift_index REAL NOT NULL, created_at TEXT NOT NULL,
+ UNIQUE(artifact_a_id, artifact_b_id, metric_version, normalization_version)
+);
+CREATE TABLE IF NOT EXISTS local_jobs (
+ id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+ kind TEXT NOT NULL, status TEXT NOT NULL, total_items INTEGER NOT NULL,
+ completed_items INTEGER NOT NULL DEFAULT 0, error_message TEXT, cancel_requested_at TEXT,
+ created_at TEXT NOT NULL, started_at TEXT, completed_at TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_runs_created_at ON runs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_steps_run_id ON steps(run_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_steps_run_index ON steps(run_id, step_index);
 CREATE INDEX IF NOT EXISTS idx_artifacts_run_id ON artifacts(run_id);
+CREATE INDEX IF NOT EXISTS idx_jobs_run_id ON local_jobs(run_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_attempts_step_id ON generation_attempts(step_id, attempt_number);
 """
 
@@ -61,6 +82,14 @@ RUN_MIGRATIONS = {
     "stop_requested_at": "TEXT",
     "stop_reason": "TEXT",
     "stopped_at": "TEXT",
+    "lineage_id": "TEXT",
+    "parent_run_id": "TEXT",
+    "branch_source_artifact_id": "TEXT",
+    "branch_source_run_id_snapshot": "TEXT",
+    "branch_source_run_name_snapshot": "TEXT",
+    "branch_source_step_index": "INTEGER",
+    "branch_source_frame_label": "TEXT",
+    "branched_at": "TEXT",
 }
 
 STEP_MIGRATIONS = {
@@ -104,6 +133,17 @@ class Database:
             connection.executescript(SCHEMA)
             self._add_columns(connection, "runs", RUN_MIGRATIONS)
             self._add_columns(connection, "steps", STEP_MIGRATIONS)
+            rows = connection.execute(
+                "SELECT id FROM runs WHERE lineage_id IS NULL OR lineage_id = ''"
+            ).fetchall()
+            for row in rows:
+                connection.execute(
+                    "UPDATE runs SET lineage_id = ? WHERE id = ?",
+                    (f"lin_{row['id'][:24]}", row["id"]),
+                )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_runs_lineage_id ON runs(lineage_id, created_at)"
+            )
             connection.execute("UPDATE runs SET status = 'draft' WHERE status = 'pending'")
             connection.execute("UPDATE steps SET status = 'queued' WHERE status = 'pending'")
 
