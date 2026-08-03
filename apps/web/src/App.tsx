@@ -206,23 +206,42 @@ export default function App() {
     setBusy(true);
     setError(null);
     try {
-      await api.appendPhase(
-        run.id,
-        {
-          name: options.name,
-          prompt: options.prompt,
-          requestedSteps: options.steps,
-          startImmediately: true,
-          ...(options.promptImprovementId
-            ? { promptImprovementId: options.promptImprovementId }
-            : {}),
-          ...(options.estimatedBudgetMicroUsd !== undefined
-            ? { estimatedBudgetMicroUsd: options.estimatedBudgetMicroUsd }
-            : {}),
-          ...(options.removeBudget ? { removeBudget: true } : {}),
-        },
-        options.temporaryKey,
-      );
+      const phase = {
+        name: options.name,
+        prompt: options.prompt,
+        requestedSteps: options.steps,
+        ...(options.promptImprovementId
+          ? { promptImprovementId: options.promptImprovementId }
+          : {}),
+      };
+      if (options.startMode === "candidateSet") {
+        await api.createCandidateBatch(
+          run.id,
+          {
+            candidateCount: options.candidateCount,
+            newPhase: phase,
+            startImmediately: true,
+            ...(options.estimatedBudgetMicroUsd !== undefined
+              ? { estimatedBudgetMicroUsd: options.estimatedBudgetMicroUsd }
+              : {}),
+            ...(options.removeBudget ? { removeBudget: true } : {}),
+          },
+          options.temporaryKey,
+        );
+      } else {
+        await api.appendPhase(
+          run.id,
+          {
+            ...phase,
+            startImmediately: true,
+            ...(options.estimatedBudgetMicroUsd !== undefined
+              ? { estimatedBudgetMicroUsd: options.estimatedBudgetMicroUsd }
+              : {}),
+            ...(options.removeBudget ? { removeBudget: true } : {}),
+          },
+          options.temporaryKey,
+        );
+      }
       const updated = await api.run(run.id);
       setRun(updated);
       setRuns((current) => upsert(current, updated));
@@ -390,6 +409,10 @@ export default function App() {
           onHistory={() => navigate("history")}
           onCompare={() => openCompare()}
           onExport={() => openExports(run)}
+          onRunUpdate={(updated) => {
+            setRun(updated);
+            setRuns((current) => upsert(current, updated));
+          }}
         />
       )}
     </AppShell>

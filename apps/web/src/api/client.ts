@@ -1,6 +1,9 @@
 import {
   configSchema,
   comparisonSchema,
+  candidateBatchListSchema,
+  candidateBatchSchema,
+  candidateEstimateSchema,
   costEstimateSchema,
   deleteRunSchema,
   errorSchema,
@@ -17,6 +20,7 @@ import {
   runListSchema,
   runSchema,
   runTelemetrySchema,
+  selectCandidateResponseSchema,
   sequenceProjectionSchema,
   retryStepSchema,
   stopRunSchema,
@@ -38,6 +42,9 @@ import {
   type PromptImprovementStyle,
   type PromptPurpose,
   type RunPhase,
+  type CandidateBatch,
+  type CandidateEstimate,
+  type SelectCandidateResponse,
 } from "@image-telephone/contracts";
 import { z } from "zod";
 
@@ -164,6 +171,106 @@ export const api = {
         body: JSON.stringify(request),
       }),
       runPhaseSchema,
+    ),
+  candidateEstimate: async (request: {
+    runId: string;
+    candidateCount: number;
+    newPhase?: { name: string; prompt: string; requestedSteps: number };
+  }): Promise<CandidateEstimate> =>
+    parse(
+      await fetch("/api/candidate-estimates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      }),
+      candidateEstimateSchema,
+    ),
+  createCandidateBatch: async (
+    runId: string,
+    request: {
+      candidateCount: number;
+      newPhase?: {
+        name: string;
+        prompt: string;
+        requestedSteps: number;
+        promptImprovementId?: string;
+      };
+      estimatedBudgetMicroUsd?: number;
+      removeBudget?: boolean;
+      startImmediately?: boolean;
+    },
+    key: string,
+  ): Promise<CandidateBatch> =>
+    parse(
+      await fetch(`/api/runs/${runId}/candidate-batches`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(key ? { "X-OpenAI-API-Key": key } : {}),
+        },
+        body: JSON.stringify(request),
+      }),
+      candidateBatchSchema,
+    ),
+  candidateBatches: async (runId: string): Promise<CandidateBatch[]> =>
+    parse(
+      await fetch(`/api/runs/${runId}/candidate-batches`),
+      candidateBatchListSchema,
+    ),
+  candidateBatch: async (batchId: string): Promise<CandidateBatch> =>
+    parse(
+      await fetch(`/api/candidate-batches/${batchId}`),
+      candidateBatchSchema,
+    ),
+  cancelCandidateBatch: async (batchId: string): Promise<CandidateBatch> =>
+    parse(
+      await fetch(`/api/candidate-batches/${batchId}/cancel`, {
+        method: "POST",
+      }),
+      candidateBatchSchema,
+    ),
+  retryCandidateBatch: async (
+    batchId: string,
+    key: string,
+  ): Promise<CandidateBatch> =>
+    parse(
+      await fetch(`/api/candidate-batches/${batchId}/retry`, {
+        method: "POST",
+        headers: key ? { "X-OpenAI-API-Key": key } : undefined,
+      }),
+      candidateBatchSchema,
+    ),
+  selectCandidate: async (
+    batchId: string,
+    candidateId: string,
+    key: string,
+  ): Promise<SelectCandidateResponse> =>
+    parse(
+      await fetch(`/api/candidate-batches/${batchId}/select`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(key ? { "X-OpenAI-API-Key": key } : {}),
+        },
+        body: JSON.stringify({ candidateId }),
+      }),
+      selectCandidateResponseSchema,
+    ),
+  branchCandidate: async (
+    candidateId: string,
+    request: {
+      name: string;
+      prompt: string;
+      iterations: number;
+    },
+  ): Promise<Run> =>
+    parse(
+      await fetch(`/api/candidates/${candidateId}/branches`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      }),
+      runSchema,
     ),
   improvePrompt: async (
     request: {
