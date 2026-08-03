@@ -1417,6 +1417,19 @@ p {
   align-items: center;
   gap: 6px;
 }
+.drift-chart > div.phase-start {
+  border-left: 2px solid var(--primary);
+}
+.phase-range-markers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+.export-frame-item .phase-marker {
+  color: var(--primary);
+  font-size: 10px;
+}
 .drift-chart i {
   width: min(28px, 72%);
   background: var(--ember);

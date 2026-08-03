@@ -381,6 +381,9 @@ export function ExportsView({
                   alt={`${frame.label} from ${frame.runName}`}
                 />
                 <span>{frame.label}</span>
+                {frame.phaseBoundaryBefore && frame.phaseName && (
+                  <span className="phase-marker">{frame.phaseName}</span>
+                )}
               </div>
             ))}
           </div>
@@ -418,6 +421,34 @@ export function ExportsView({
               />
             </Field>
           </div>
+          {(sequence?.phaseBoundaries.length ?? 0) > 0 && (
+            <div
+              className="phase-range-markers"
+              aria-label="Phase export ranges"
+            >
+              {sequence?.phaseBoundaries.map((boundary, index) => {
+                const next =
+                  sequence.phaseBoundaries[index + 1]?.beforeFrameIndex;
+                return (
+                  <Button
+                    variant="quiet"
+                    key={boundary.phaseId}
+                    onClick={() =>
+                      setRange([
+                        boundary.beforeFrameIndex,
+                        Math.max(
+                          boundary.beforeFrameIndex,
+                          (next ?? sequence.frames.length) - 1,
+                        ),
+                      ])
+                    }
+                  >
+                    {boundary.phaseName}
+                  </Button>
+                );
+              })}
+            </div>
+          )}
         </Panel>
 
         <Panel className="export-settings-panel">
