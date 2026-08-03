@@ -15,6 +15,7 @@ import {
   Scale,
   Shuffle,
   X,
+  Film,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
@@ -36,11 +37,13 @@ export function CompareView({
   runs,
   onSelectRun,
   onBranch,
+  onExport,
 }: {
   run: Run | null;
   runs: Run[];
   onSelectRun: (run: Run) => void;
   onBranch: (run: Run) => void;
+  onExport: () => void;
 }) {
   const [sequence, setSequence] = useState<SequenceProjection | null>(null);
   const [lineage, setLineage] = useState<Lineage | null>(null);
@@ -137,21 +140,32 @@ export function CompareView({
           <h1>Compare frames</h1>
           <span>{run.name}</span>
         </div>
-        <Field label="Active run">
-          <select
-            value={run.id}
-            onChange={(event) => {
-              const next = runs.find((item) => item.id === event.target.value);
-              if (next) onSelectRun(next);
-            }}
+        <div className="compare-header-actions">
+          <Field label="Active run">
+            <select
+              value={run.id}
+              onChange={(event) => {
+                const next = runs.find(
+                  (item) => item.id === event.target.value,
+                );
+                if (next) onSelectRun(next);
+              }}
+            >
+              {runs.map((item) => (
+                <option value={item.id} key={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Button
+            variant="secondary"
+            icon={<Film size={17} />}
+            onClick={onExport}
           >
-            {runs.map((item) => (
-              <option value={item.id} key={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </Field>
+            Export sequence
+          </Button>
+        </div>
       </header>
       {error && <Notice tone="error">{error}</Notice>}
       {sequence?.warnings.map((warning) => (

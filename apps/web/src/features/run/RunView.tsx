@@ -12,6 +12,7 @@ import {
   RotateCcw,
   Scale,
   Square,
+  Film,
   Trash2,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -51,6 +52,7 @@ export function RunView({
   onNew,
   onHistory,
   onCompare,
+  onExport,
 }: {
   run: Run | null;
   config: RuntimeConfig | null;
@@ -70,6 +72,7 @@ export function RunView({
   onNew: () => void;
   onHistory: () => void;
   onCompare: () => void;
+  onExport: () => void;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [additional, setAdditional] = useState(5);
@@ -180,6 +183,13 @@ export function RunView({
         </div>
         <div>
           <StatusBadge status={run.status} />
+          <Button
+            variant="secondary"
+            onClick={onExport}
+            icon={<Film size={17} />}
+          >
+            Export
+          </Button>
           <Button variant="secondary" onClick={onNew} icon={<Plus size={17} />}>
             New run
           </Button>

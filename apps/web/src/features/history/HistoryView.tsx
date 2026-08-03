@@ -2,6 +2,7 @@ import {
   Clock3,
   ExternalLink,
   History as HistoryIcon,
+  Download,
   Trash2,
 } from "lucide-react";
 import { useState } from "react";
@@ -22,12 +23,14 @@ export function HistoryView({
   error,
   onOpen,
   onDelete,
+  onExport,
 }: {
   runs: Run[];
   busy: boolean;
   error: string | null;
   onOpen: (run: Run) => void;
   onDelete: (run: Run) => Promise<void>;
+  onExport: (run: Run) => void;
 }) {
   const [deleteTarget, setDeleteTarget] = useState<Run | null>(null);
   const [grouped, setGrouped] = useState(false);
@@ -145,13 +148,22 @@ export function HistoryView({
                       <StatusBadge status={run.status} />
                       <ExternalLink size={17} aria-hidden="true" />
                     </button>
-                    <IconButton
-                      label={`Delete ${run.name}`}
-                      disabled={active || busy}
-                      onClick={() => setDeleteTarget(run)}
-                    >
-                      <Trash2 size={17} />
-                    </IconButton>
+                    <div className="history-row-actions">
+                      <IconButton
+                        label={`Export ${run.name}`}
+                        disabled={run.completedIterations === 0}
+                        onClick={() => onExport(run)}
+                      >
+                        <Download size={17} />
+                      </IconButton>
+                      <IconButton
+                        label={`Delete ${run.name}`}
+                        disabled={active || busy}
+                        onClick={() => setDeleteTarget(run)}
+                      >
+                        <Trash2 size={17} />
+                      </IconButton>
+                    </div>
                   </article>
                 </div>
               );
