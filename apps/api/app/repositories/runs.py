@@ -19,6 +19,7 @@ from app.domain.models import (
     RunStatus,
     SizeMode,
     Step,
+    StepExecutionMode,
     StepStatus,
     UsageTelemetry,
     now_iso,
@@ -74,6 +75,8 @@ def step_contract(row: Row, attempts: list[GenerationAttempt] | None = None) -> 
         inputArtifactId=row["input_artifact_id"],
         outputArtifactId=row["output_artifact_id"],
         operation=GenerationOperation(row["operation"]),
+        executionMode=StepExecutionMode(row["execution_mode"]),
+        candidateBatchId=row["candidate_batch_id"],
         settings=ImageGenerationSettings(
             model=row["model"],
             quality=row["quality"],
@@ -234,6 +237,10 @@ class RunRepository:
             branchSourceRunNameSnapshot=row["branch_source_run_name_snapshot"],
             branchSourceStepIndex=row["branch_source_step_index"],
             branchSourceFrameLabel=row["branch_source_frame_label"],
+            candidateBatchIdSnapshot=row["candidate_batch_id_snapshot"],
+            candidateIdSnapshot=row["candidate_id_snapshot"],
+            candidateOrdinalSnapshot=row["candidate_ordinal_snapshot"],
+            candidateSourceLabel=row["candidate_source_label"],
             branchedAt=row["branched_at"],
             prompt=row["prompt"],
             initialPrompt=row["initial_prompt"],
@@ -273,7 +280,13 @@ class RunRepository:
             phases=phases,
             steps=steps,
             artifacts=artifacts,
+            candidateBatches=self._candidate_batches(run_id),
         )
+
+    def _candidate_batches(self, run_id: str):
+        from .candidates import CandidateRepository
+
+        return CandidateRepository(self.db).list_for_run(run_id)
 
     def phases(self, run_id: str) -> list[RunPhase]:
         result: list[RunPhase] = []

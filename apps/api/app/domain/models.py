@@ -22,9 +22,33 @@ class RunStatus(StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELED = "canceled"
+    AWAITING_SELECTION = "awaitingSelection"
 
 
 class StepStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELED = "canceled"
+    AWAITING_SELECTION = "awaitingSelection"
+
+
+class StepExecutionMode(StrEnum):
+    SINGLE = "single"
+    CANDIDATE_SET = "candidateSet"
+
+
+class CandidateBatchStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    AWAITING_SELECTION = "awaitingSelection"
+    RESOLVED = "resolved"
+    FAILED = "failed"
+    CANCELED = "canceled"
+
+
+class CandidateStatus(StrEnum):
     QUEUED = "queued"
     RUNNING = "running"
     COMPLETED = "completed"
@@ -90,6 +114,7 @@ class CostBasis(StrEnum):
     CATALOG_ESTIMATE = "catalogEstimate"
     MOCK = "mock"
     UNAVAILABLE = "unavailable"
+    CANDIDATE_SET = "candidateSet"
 
 
 class RunOriginType(StrEnum):
@@ -171,6 +196,92 @@ class Artifact(Contract):
     downloadUrl: str
 
 
+class CandidateAttempt(Contract):
+    id: str
+    candidateId: str
+    attemptNumber: int
+    status: AttemptStatus
+    startedAt: str
+    completedAt: str | None = None
+    latencyMs: int | None = None
+    providerRequestId: str | None = None
+    providerStatusCode: int | None = None
+    errorCode: str | None = None
+    errorMessage: str | None = None
+    retryDelayMs: int | None = None
+    retryReason: str | None = None
+
+
+class Candidate(Contract):
+    id: str
+    batchId: str
+    ordinal: int
+    status: CandidateStatus
+    artifactId: str | None = None
+    artifact: Artifact | None = None
+    latencyMs: int | None = None
+    retryCount: int = 0
+    providerRequestId: str | None = None
+    resolvedModel: str | None = None
+    usage: UsageTelemetry = Field(default_factory=lambda: UsageTelemetry())
+    estimatedCostMicroUsd: int | None = None
+    estimatedCostUsd: str | None = None
+    costBasis: CostBasis | None = None
+    pricingVersion: str | None = None
+    costComplete: bool = False
+    errorCode: str | None = None
+    errorMessage: str | None = None
+    attempts: list[CandidateAttempt] = Field(default_factory=list)
+    branchCount: int = 0
+    createdAt: str
+    startedAt: str | None = None
+    completedAt: str | None = None
+    selectedAt: str | None = None
+
+
+class CandidateBatch(Contract):
+    id: str
+    runId: str
+    phaseId: str
+    targetStepId: str
+    targetStepIndex: int
+    phaseStepIndex: int
+    sourceArtifactId: str
+    sourceRunNameSnapshot: str
+    sourceFrameLabel: str
+    sourceWidth: int
+    sourceHeight: int
+    sourceMediaType: str
+    lineageIdSnapshot: str
+    phaseNameSnapshot: str
+    phaseOrdinalSnapshot: int
+    operation: GenerationOperation
+    promptSnapshot: str
+    settings: ImageGenerationSettings
+    settingsSchemaVersion: str
+    model: str
+    candidateCount: int
+    status: CandidateBatchStatus
+    selectedCandidateId: str | None = None
+    completedCandidates: int = 0
+    failedCandidates: int = 0
+    estimatedCostMicroUsd: int | None = None
+    estimatedCostUsd: str | None = None
+    observedCostMicroUsd: int = 0
+    observedCostUsd: str = "0.000000"
+    pricingVersion: str | None = None
+    previousRunStatus: RunStatus
+    cancelRequestedAt: str | None = None
+    candidates: list[Candidate] = Field(default_factory=list)
+    createdAt: str
+    startedAt: str | None = None
+    readyAt: str | None = None
+    resolvedAt: str | None = None
+    completedAt: str | None = None
+    errorCode: str | None = None
+    errorMessage: str | None = None
+
+
 class UsageTelemetry(Contract):
     inputTextTokens: int | None = None
     cachedInputTextTokens: int | None = None
@@ -237,6 +348,8 @@ class Step(Contract):
     inputArtifactId: str | None
     outputArtifactId: str | None = None
     operation: GenerationOperation = GenerationOperation.EDIT
+    executionMode: StepExecutionMode = StepExecutionMode.SINGLE
+    candidateBatchId: str | None = None
     settings: ImageGenerationSettings = Field(default_factory=ImageGenerationSettings)
     model: str
     resolvedModel: str | None = None
@@ -279,6 +392,10 @@ class Run(Contract):
     branchSourceRunNameSnapshot: str | None = None
     branchSourceStepIndex: int | None = None
     branchSourceFrameLabel: str | None = None
+    candidateBatchIdSnapshot: str | None = None
+    candidateIdSnapshot: str | None = None
+    candidateOrdinalSnapshot: int | None = None
+    candidateSourceLabel: str | None = None
     branchedAt: str | None = None
     prompt: str
     initialPrompt: str | None = None
@@ -307,6 +424,7 @@ class Run(Contract):
     phases: list[RunPhase] = Field(default_factory=list)
     steps: list[Step] = Field(default_factory=list)
     artifacts: list[Artifact] = Field(default_factory=list)
+    candidateBatches: list[CandidateBatch] = Field(default_factory=list)
 
 
 class ModelCapabilities(Contract):
@@ -344,6 +462,19 @@ class RuntimeConfiguration(Contract):
     maxUploadBytes: int
     supportedMediaTypes: list[str]
     promptAssistant: PromptAssistantCapabilities
+    candidateSets: CandidateSetCapabilities
+
+
+class CandidateSetCapabilities(Contract):
+    available: bool
+    minimumCandidateCount: int = 2
+    maximumCandidateCount: int = 4
+    workerCount: int = 1
+    supportedOperations: list[GenerationOperation] = Field(
+        default_factory=lambda: [GenerationOperation.EDIT]
+    )
+    mockVariation: bool = False
+    documentationVerifiedAt: str
 
 
 class Health(Contract):
@@ -402,6 +533,71 @@ class AppendRunPhaseRequest(CreateRunPhaseRequest):
     estimatedBudgetMicroUsd: int | None = Field(default=None, ge=0)
     removeBudget: bool = False
     startImmediately: bool = False
+
+
+class CandidateNewPhaseRequest(CreateRunPhaseRequest):
+    pass
+
+
+class CreateCandidateBatchRequest(Contract):
+    candidateCount: int = Field(default=4, ge=2, le=4)
+    newPhase: CandidateNewPhaseRequest | None = None
+    estimatedBudgetMicroUsd: int | None = Field(default=None, ge=0)
+    removeBudget: bool = False
+    startImmediately: bool = True
+
+
+class SelectCandidateRequest(Contract):
+    candidateId: str
+
+
+class SelectCandidateResponse(Contract):
+    candidateBatch: CandidateBatch
+    step: Step
+    run: Run
+    generationQueued: bool
+
+
+class CandidateEstimateRequest(Contract):
+    runId: str
+    candidateCount: int = Field(ge=2, le=4)
+    newPhase: CandidateNewPhaseRequest | None = None
+
+
+class CandidateEstimate(Contract):
+    runId: str
+    candidateCount: int
+    perCandidateMinimumMicroUsd: int
+    perCandidateMinimumUsd: str
+    perCandidateMaximumMicroUsd: int
+    perCandidateMaximumUsd: str
+    batchMinimumMicroUsd: int
+    batchMinimumUsd: str
+    batchMaximumMicroUsd: int
+    batchMaximumUsd: str
+    remainingPhaseMaximumMicroUsd: int
+    remainingPhaseMaximumUsd: str
+    projectedRunTotalMicroUsd: int
+    projectedRunTotalUsd: str
+    currentCostMicroUsd: int
+    currentCostUsd: str
+    budgetRemainingMicroUsd: int | None = None
+    budgetRemainingUsd: str | None = None
+    pricingVersion: str
+    assumptions: list[str]
+    warning: str
+
+
+class CandidateBranchRequest(Contract):
+    name: str = Field(min_length=1, max_length=100)
+    prompt: str = Field(min_length=1, max_length=4000)
+    model: str | None = None
+    size: str | None = None
+    quality: str | None = None
+    outputFormat: str | None = None
+    iterations: int = Field(default=5, ge=1, le=50)
+    estimatedBudgetMicroUsd: int | None = Field(default=None, ge=0)
+    settings: ImageGenerationSettings | None = None
 
 
 class UpdateRunPhaseRequest(Contract):
@@ -535,6 +731,14 @@ class RunTelemetry(Contract):
         default_factory=lambda: PromptAssistanceTotals()
     )
     steps: list[Step]
+    candidateBatchCount: int = 0
+    activeCandidateBatch: CandidateBatch | None = None
+    candidateProviderRequests: int = 0
+    candidateTotalCostMicroUsd: int = 0
+    candidateTotalCostUsd: str = "0.000000"
+    candidateRetryTotal: int = 0
+    candidateBranchCount: int = 0
+    candidateBatches: list[CandidateBatch] = Field(default_factory=list)
 
 
 class TelemetryExport(Contract):
@@ -580,6 +784,11 @@ class FrameReference(Contract):
     phaseOrdinal: int | None = None
     phaseStepIndex: int | None = None
     phaseBoundaryBefore: bool = False
+    candidateBatchId: str | None = None
+    candidateId: str | None = None
+    candidateOrdinal: int | None = None
+    candidateSelected: bool = False
+    candidateCommitted: bool = False
     url: str
     width: int
     height: int
@@ -793,6 +1002,10 @@ class ExportFrame(Contract):
     phaseOrdinalSnapshot: int | None = None
     phaseStepIndex: int | None = None
     phaseBoundaryBefore: bool = False
+    candidateBatchIdSnapshot: str | None = None
+    candidateIdSnapshot: str | None = None
+    candidateOrdinalSnapshot: int | None = None
+    candidateCountSnapshot: int | None = None
     createdAt: str
 
 

@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS runs (
  branch_source_artifact_id TEXT, branch_source_run_id_snapshot TEXT,
  branch_source_run_name_snapshot TEXT, branch_source_step_index INTEGER,
  branch_source_frame_label TEXT, branched_at TEXT,
+ candidate_batch_id_snapshot TEXT, candidate_id_snapshot TEXT,
+ candidate_ordinal_snapshot INTEGER, candidate_source_label TEXT,
  size_mode TEXT NOT NULL DEFAULT 'auto', width INTEGER, height INTEGER,
  output_compression INTEGER, background TEXT NOT NULL DEFAULT 'auto',
  moderation TEXT NOT NULL DEFAULT 'auto'
@@ -51,7 +53,8 @@ CREATE TABLE IF NOT EXISTS steps (
  width INTEGER, height INTEGER, output_compression INTEGER,
  background TEXT NOT NULL DEFAULT 'auto', moderation TEXT NOT NULL DEFAULT 'auto',
  phase_id TEXT REFERENCES run_phases(id) ON DELETE RESTRICT, phase_step_index INTEGER,
- phase_name_snapshot TEXT, phase_ordinal_snapshot INTEGER
+ phase_name_snapshot TEXT, phase_ordinal_snapshot INTEGER,
+ execution_mode TEXT NOT NULL DEFAULT 'single', candidate_batch_id TEXT
 );
 CREATE TABLE IF NOT EXISTS generation_attempts (
  id TEXT PRIMARY KEY, step_id TEXT NOT NULL REFERENCES steps(id) ON DELETE CASCADE,
@@ -66,6 +69,45 @@ CREATE TABLE IF NOT EXISTS artifacts (
  step_id TEXT, kind TEXT NOT NULL, display_name TEXT NOT NULL, media_type TEXT NOT NULL,
  size_bytes INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
  storage_path TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS candidate_batches (
+ id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+ phase_id TEXT NOT NULL REFERENCES run_phases(id) ON DELETE RESTRICT,
+ target_step_id TEXT NOT NULL REFERENCES steps(id) ON DELETE CASCADE,
+ target_step_index INTEGER NOT NULL, phase_step_index INTEGER NOT NULL,
+ source_artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE RESTRICT,
+ source_run_name_snapshot TEXT NOT NULL, source_frame_label TEXT NOT NULL,
+ source_width INTEGER NOT NULL, source_height INTEGER NOT NULL,
+ source_media_type TEXT NOT NULL, lineage_id_snapshot TEXT NOT NULL,
+ phase_name_snapshot TEXT NOT NULL, phase_ordinal_snapshot INTEGER NOT NULL,
+ operation TEXT NOT NULL, prompt_snapshot TEXT NOT NULL, settings_json TEXT NOT NULL,
+ settings_schema_version TEXT NOT NULL, model TEXT NOT NULL,
+ candidate_count INTEGER NOT NULL, status TEXT NOT NULL, selected_candidate_id TEXT,
+ completed_candidates INTEGER NOT NULL DEFAULT 0, failed_candidates INTEGER NOT NULL DEFAULT 0,
+ estimated_cost_micro_usd INTEGER, observed_cost_micro_usd INTEGER NOT NULL DEFAULT 0,
+ pricing_version TEXT, previous_run_status TEXT NOT NULL, cancel_requested_at TEXT,
+ created_at TEXT NOT NULL, started_at TEXT, ready_at TEXT, resolved_at TEXT,
+ completed_at TEXT, error_code TEXT, error_message TEXT,
+ CHECK(candidate_count BETWEEN 2 AND 4), CHECK(operation = 'edit')
+);
+CREATE TABLE IF NOT EXISTS candidates (
+ id TEXT PRIMARY KEY, batch_id TEXT NOT NULL REFERENCES candidate_batches(id) ON DELETE CASCADE,
+ ordinal INTEGER NOT NULL, status TEXT NOT NULL,
+ artifact_id TEXT REFERENCES artifacts(id) ON DELETE SET NULL, latency_ms INTEGER,
+ retry_count INTEGER NOT NULL DEFAULT 0, provider_request_id TEXT, resolved_model TEXT,
+ input_text_tokens INTEGER, cached_input_text_tokens INTEGER, input_image_tokens INTEGER,
+ cached_input_image_tokens INTEGER, output_image_tokens INTEGER, total_tokens INTEGER,
+ estimated_cost_micro_usd INTEGER, cost_basis TEXT, pricing_version TEXT,
+ cost_complete INTEGER NOT NULL DEFAULT 0, error_code TEXT, error_message TEXT,
+ created_at TEXT NOT NULL, started_at TEXT, completed_at TEXT, selected_at TEXT,
+ UNIQUE(batch_id, ordinal), CHECK(ordinal BETWEEN 1 AND 4)
+);
+CREATE TABLE IF NOT EXISTS candidate_attempts (
+ id TEXT PRIMARY KEY, candidate_id TEXT NOT NULL REFERENCES candidates(id) ON DELETE CASCADE,
+ attempt_number INTEGER NOT NULL, status TEXT NOT NULL, started_at TEXT NOT NULL,
+ completed_at TEXT, latency_ms INTEGER, provider_request_id TEXT,
+ provider_status_code INTEGER, error_code TEXT, error_message TEXT,
+ retry_delay_ms INTEGER, retry_reason TEXT, UNIQUE(candidate_id, attempt_number)
 );
 CREATE TABLE IF NOT EXISTS prompt_improvements (
  id TEXT PRIMARY KEY, run_id TEXT REFERENCES runs(id) ON DELETE CASCADE,
@@ -123,6 +165,8 @@ CREATE TABLE IF NOT EXISTS export_frames (
  branch_boundary_before INTEGER NOT NULL DEFAULT 0, branch_boundary_label TEXT,
  phase_id_snapshot TEXT, phase_name_snapshot TEXT, phase_ordinal_snapshot INTEGER,
  phase_step_index INTEGER, phase_boundary_before INTEGER NOT NULL DEFAULT 0,
+ candidate_batch_id_snapshot TEXT, candidate_id_snapshot TEXT,
+ candidate_ordinal_snapshot INTEGER, candidate_count_snapshot INTEGER,
  created_at TEXT NOT NULL, UNIQUE(export_id, ordinal)
 );
 CREATE INDEX IF NOT EXISTS idx_runs_created_at ON runs(created_at DESC);
@@ -140,6 +184,20 @@ CREATE INDEX IF NOT EXISTS idx_exports_created_at ON exports(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_exports_run_id ON exports(source_run_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_export_frames_export_id ON export_frames(export_id, ordinal);
 CREATE INDEX IF NOT EXISTS idx_attempts_step_id ON generation_attempts(step_id, attempt_number);
+CREATE INDEX IF NOT EXISTS idx_candidate_batches_run_created
+ON candidate_batches(run_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_candidate_batches_run_status
+ON candidate_batches(run_id, status);
+CREATE INDEX IF NOT EXISTS idx_candidate_batches_phase ON candidate_batches(phase_id);
+CREATE INDEX IF NOT EXISTS idx_candidates_batch ON candidates(batch_id, ordinal);
+CREATE INDEX IF NOT EXISTS idx_candidate_attempts_candidate
+ON candidate_attempts(candidate_id, attempt_number);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_candidate_batch_unresolved_step
+ON candidate_batches(target_step_id)
+WHERE status IN ('queued', 'running', 'awaitingSelection');
+CREATE UNIQUE INDEX IF NOT EXISTS idx_candidate_batch_active_run
+ON candidate_batches(run_id)
+WHERE status IN ('queued', 'running', 'awaitingSelection');
 """
 
 RUN_MIGRATIONS = {
@@ -171,6 +229,10 @@ RUN_MIGRATIONS = {
     "background": "TEXT NOT NULL DEFAULT 'auto'",
     "moderation": "TEXT NOT NULL DEFAULT 'auto'",
     "initial_prompt_improvement_id": "TEXT",
+    "candidate_batch_id_snapshot": "TEXT",
+    "candidate_id_snapshot": "TEXT",
+    "candidate_ordinal_snapshot": "INTEGER",
+    "candidate_source_label": "TEXT",
 }
 
 STEP_MIGRATIONS = {
@@ -201,6 +263,8 @@ STEP_MIGRATIONS = {
     "phase_step_index": "INTEGER",
     "phase_name_snapshot": "TEXT",
     "phase_ordinal_snapshot": "INTEGER",
+    "execution_mode": "TEXT NOT NULL DEFAULT 'single'",
+    "candidate_batch_id": "TEXT",
 }
 
 LOCAL_JOB_MIGRATIONS = {
@@ -223,6 +287,10 @@ EXPORT_FRAME_MIGRATIONS = {
     "phase_ordinal_snapshot": "INTEGER",
     "phase_step_index": "INTEGER",
     "phase_boundary_before": "INTEGER NOT NULL DEFAULT 0",
+    "candidate_batch_id_snapshot": "TEXT",
+    "candidate_id_snapshot": "TEXT",
+    "candidate_ordinal_snapshot": "INTEGER",
+    "candidate_count_snapshot": "INTEGER",
 }
 
 
@@ -273,6 +341,10 @@ class Database:
                 )
             connection.commit()
             self._rebuild_for_nullable_sources(connection)
+            # The legacy nullable-source rebuild replaces runs and steps. Reapply
+            # additive migrations so newer columns survive that one-time upgrade.
+            self._add_columns(connection, "runs", RUN_MIGRATIONS)
+            self._add_columns(connection, "steps", STEP_MIGRATIONS)
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_runs_lineage_id ON runs(lineage_id, created_at)"
             )
