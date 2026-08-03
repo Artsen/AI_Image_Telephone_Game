@@ -350,8 +350,26 @@ describe("Image Telephone workspace", () => {
           return Response.json({ ...config, apiKeyConfigured: true });
         if (url.endsWith("/api/runs") && !init?.method)
           return Response.json([completed]);
-        if (url.endsWith("/continue"))
-          return Response.json(makeRun("queued", 3, 5), { status: 202 });
+        if (url.endsWith("/phases"))
+          return Response.json(
+            {
+              id: "phase-2",
+              runId: "run-1",
+              ordinal: 2,
+              name: "Next phase",
+              prompt: "Preserve the image",
+              requestedSteps: 2,
+              startStepIndex: 4,
+              endStepIndex: 5,
+              completedSteps: 0,
+              status: "active",
+              revision: 1,
+              createdAt: "2026-08-03T10:00:00Z",
+              startedAt: "2026-08-03T10:00:00Z",
+              completedAt: null,
+            },
+            { status: 201 },
+          );
         return Response.json(continued);
       },
     );

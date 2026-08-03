@@ -36,12 +36,17 @@ npm run check
 
 See [getting started](docs/getting-started.md), [architecture](docs/architecture.md),
 [API contracts](docs/api-contracts.md), [media exports](docs/media-and-sequence-exports.md),
+[prompt phases and AI assistance](docs/prompt-phases-and-assistance.md),
 [FFmpeg setup](docs/ffmpeg-setup.md), [privacy](docs/persistence-and-privacy.md),
 [testing](docs/testing.md), and the [roadmap](docs/roadmap.md).
 
 ## Workflow
 
-Choose 1 to 50 iterations, review the pricing estimate and optional estimated spending limit, then watch outputs arrive in the live grid. Each logical iteration records provider attempts, safe request IDs, usage when OpenAI returns it, and a versioned estimated cost. Active sequences can stop after the current image; failed iterations can retry from their saved input; terminal runs can add more steps.
+Plan one or more named prompt phases totaling up to 50 provider operations, review the pricing
+estimate and optional spending limit, then watch outputs arrive in the live grid. Each result
+records its exact phase and prompt snapshots. Terminal runs can add a new phase from the latest
+successful output. Optional AI assistance proposes structured initial or relative-edit prompts;
+it never applies a suggestion without explicit acceptance.
 
 Compare any two frames with side-by-side, wipe, overlay, and absolute-difference views. Local perceptual analysis calculates a versioned Drift Index for an entire run or lineage path without making provider requests. Any successful frame can start an independently stored branch with its own prompt, settings, telemetry, and continuation lifecycle.
 

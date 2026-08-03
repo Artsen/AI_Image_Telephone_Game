@@ -30,6 +30,14 @@ const initialDraft: Draft = {
   background: "auto",
   moderation: "auto",
   budget: "",
+  phases: [
+    {
+      id: "phase-1",
+      name: "Phase 1",
+      prompt: defaultPrompt,
+      requestedSteps: 5,
+    },
+  ],
 };
 const activeStatuses = new Set(["queued", "running"]);
 
@@ -129,6 +137,17 @@ export default function App() {
           initialPrompt: draft.initialPrompt,
           iterationPrompt: draft.iterationPrompt,
           iterations: draft.iterations,
+          phases: draft.phases.map(
+            ({ name, prompt, requestedSteps, promptImprovementId }) => ({
+              name,
+              prompt,
+              requestedSteps,
+              ...(promptImprovementId ? { promptImprovementId } : {}),
+            }),
+          ),
+          ...(draft.initialPromptImprovementId
+            ? { initialPromptImprovementId: draft.initialPromptImprovementId }
+            : {}),
           settings,
           ...(draft.budget
             ? {
@@ -146,6 +165,19 @@ export default function App() {
         form.set("prompt", draft.iterationPrompt);
         form.set("model", draft.model);
         form.set("iterations", String(draft.iterations));
+        form.set(
+          "phases",
+          JSON.stringify(
+            draft.phases.map(
+              ({ name, prompt, requestedSteps, promptImprovementId }) => ({
+                name,
+                prompt,
+                requestedSteps,
+                ...(promptImprovementId ? { promptImprovementId } : {}),
+              }),
+            ),
+          ),
+        );
         Object.entries(settings).forEach(([key, value]) => {
           if (value !== null) form.set(key, String(value));
         });
@@ -168,25 +200,31 @@ export default function App() {
     }
   };
 
-  const continueRun = async (
-    additionalIterations: number,
+  const addPhase = async (
+    name: string,
+    prompt: string,
+    steps: number,
     key: string,
-    budget: number | null,
-    removeBudget: boolean,
+    promptImprovementId?: string,
   ) => {
     if (!run) return;
     setBusy(true);
     setError(null);
     try {
-      const queued = await api.continueRun(
+      await api.appendPhase(
         run.id,
-        additionalIterations,
+        {
+          name,
+          prompt,
+          requestedSteps: steps,
+          startImmediately: true,
+          ...(promptImprovementId ? { promptImprovementId } : {}),
+        },
         key,
-        budget,
-        removeBudget,
       );
-      setRun(queued);
-      setRuns((current) => upsert(current, queued));
+      const updated = await api.run(run.id);
+      setRun(updated);
+      setRuns((current) => upsert(current, updated));
     } catch (caught) {
       setError(message(caught));
     } finally {
@@ -341,7 +379,7 @@ export default function App() {
           busy={busy}
           error={error}
           onTemporaryKey={(key) => setDraft((value) => ({ ...value, key }))}
-          onContinue={continueRun}
+          onAddPhase={addPhase}
           onStop={stopRun}
           onRetry={retryStep}
           onDelete={deleteRun}

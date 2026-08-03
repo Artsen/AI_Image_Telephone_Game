@@ -691,10 +691,133 @@ p {
 .sequence-section {
   min-width: 0;
 }
+.phase-timeline {
+  display: flex;
+  gap: 1px;
+  margin-bottom: 14px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--border);
+}
+.phase-summary {
+  min-width: 190px;
+  flex: 1;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  gap: 9px;
+  align-items: center;
+  padding: 10px 12px;
+  background: var(--surface);
+}
+.phase-summary > span {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface-2);
+  font-size: 12px;
+}
+.phase-summary strong,
+.phase-summary small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.phase-summary small {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+}
 .sequence-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
+}
+.sequence-phase-group {
+  min-width: 0;
+}
+.phase-boundary {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 2px 7px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.phase-boundary strong {
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sequence-phase-group .sequence-tile {
+  width: 100%;
+}
+.phase-planner {
+  display: grid;
+  gap: 16px;
+  margin-top: 4px;
+}
+.phase-planner-heading,
+.phase-editor-title,
+.prompt-improver-actions,
+.prompt-suggestion-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.phase-planner-heading span {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.phase-editor {
+  display: grid;
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.icon-button {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.icon-button:hover {
+  background: var(--surface-2);
+  color: var(--danger);
+}
+.prompt-improver {
+  display: grid;
+  gap: 10px;
+}
+.prompt-improver-actions {
+  justify-content: flex-end;
+}
+.prompt-improver-actions select {
+  width: auto;
+}
+.prompt-suggestion {
+  display: grid;
+  gap: 10px;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--border);
+}
+.prompt-suggestion p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
 }
 .sequence-tile {
   min-width: 0;
@@ -1293,6 +1416,19 @@ p {
   justify-content: end;
   align-items: center;
   gap: 6px;
+}
+.drift-chart > div.phase-start {
+  border-left: 2px solid var(--primary);
+}
+.phase-range-markers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+.export-frame-item .phase-marker {
+  color: var(--primary);
+  font-size: 10px;
 }
 .drift-chart i {
   width: min(28px, 72%);

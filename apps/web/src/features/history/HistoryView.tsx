@@ -128,7 +128,12 @@ export function HistoryView({
                       </span>
                       <span className="history-progress">
                         {run.completedIterations} / {run.requestedIterations}{" "}
-                        steps
+                        steps · {run.phases.length} phases
+                        {run.phases.find((phase) =>
+                          ["active", "paused", "failed"].includes(phase.status),
+                        )
+                          ? ` · ${run.phases.find((phase) => ["active", "paused", "failed"].includes(phase.status))?.name}`
+                          : ""}
                       </span>
                       <span className="history-model">{run.model}</span>
                       <span className="history-cost">

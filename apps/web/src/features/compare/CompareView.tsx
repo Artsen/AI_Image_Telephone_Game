@@ -219,6 +219,35 @@ export function CompareView({
           >
             Previous / latest
           </Button>
+          {(sequence?.phaseBoundaries.length ?? 0) > 0 && (
+            <select
+              aria-label="Compare a phase range"
+              defaultValue=""
+              onChange={(event) => {
+                const boundaryIndex = Number(event.target.value);
+                if (!Number.isInteger(boundaryIndex)) return;
+                const start =
+                  sequence?.phaseBoundaries[boundaryIndex]?.beforeFrameIndex ??
+                  0;
+                const next =
+                  sequence?.phaseBoundaries[boundaryIndex + 1]
+                    ?.beforeFrameIndex;
+                setA(start);
+                setB(
+                  Math.max(start, (next ?? sequence?.frames.length ?? 1) - 1),
+                );
+              }}
+            >
+              <option value="" disabled>
+                Phase start / end
+              </option>
+              {sequence?.phaseBoundaries.map((boundary, index) => (
+                <option value={index} key={boundary.phaseId}>
+                  {boundary.phaseName}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
       </div>
 
@@ -429,6 +458,7 @@ function FrameSelect({
         {frames.map((frame, index) => (
           <option value={index} key={frame.artifactId}>
             {frame.runName} / {frame.label}
+            {frame.phaseName ? ` / ${frame.phaseName}` : ""}
           </option>
         ))}
       </select>
@@ -577,7 +607,19 @@ function DriftChart({ series }: { series: DriftSeries | null }) {
         aria-label="Drift Index from baseline by frame"
       >
         {values.map((value, index) => (
-          <div key={series.points[index].frame.artifactId}>
+          <div
+            className={
+              series.points[index].frame.phaseBoundaryBefore
+                ? "phase-start"
+                : ""
+            }
+            title={
+              series.points[index].frame.phaseBoundaryBefore
+                ? `Phase: ${series.points[index].frame.phaseName}`
+                : undefined
+            }
+            key={series.points[index].frame.artifactId}
+          >
             <i style={{ height: `${Math.max(2, value)}%` }} />
             <span>{index}</span>
           </div>
@@ -602,6 +644,7 @@ function DriftChart({ series }: { series: DriftSeries | null }) {
               <tr key={point.frame.artifactId}>
                 <th>
                   {point.frame.runName} / {point.frame.label}
+                  {point.frame.phaseName ? ` / ${point.frame.phaseName}` : ""}
                 </th>
                 <td>{point.previous?.metrics.driftIndex.toFixed(1) ?? "-"}</td>
                 <td>

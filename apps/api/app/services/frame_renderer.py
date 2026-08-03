@@ -21,6 +21,7 @@ class RenderOptions:
     include_branch_labels: bool
     include_prompt_captions: bool
     prompt_caption_max_characters: int
+    include_phase_labels: bool = False
 
 
 @dataclass(frozen=True)
@@ -89,6 +90,12 @@ class FrameRenderer:
             top_lines.append(frame.label)
         if options.include_branch_labels and frame.branchBoundaryBefore:
             top_lines.append(frame.branchBoundaryLabel or "Branch boundary")
+        if options.include_phase_labels and frame.phaseBoundaryBefore:
+            phase_name = getattr(frame, "phaseName", None) or getattr(
+                frame, "phaseNameSnapshot", None
+            )
+            if phase_name:
+                top_lines.append(f"Phase: {phase_name}")
         if top_lines:
             text = "  |  ".join(top_lines)
             text = self._safe_text(text, font, warnings)

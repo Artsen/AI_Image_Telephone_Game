@@ -12,16 +12,22 @@ from fastapi import FastAPI, File, Form, Header, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
+from pydantic import TypeAdapter, ValidationError
 
 from app.config import Settings
 from app.domain.models import (
+    AcceptPromptImprovementRequest,
+    AppendRunPhaseRequest,
     BranchRunRequest,
     ComparisonAnalysis,
     ComparisonRequest,
     ContinueRunRequest,
     CostEstimate,
     CostEstimateRequest,
+    CreatePromptImprovementRequest,
     CreatePromptRunRequest,
+    CreateRunPhaseRequest,
+    DeleteRunPhaseResponse,
     DeleteRunResponse,
     DriftSeries,
     ErrorDetail,
@@ -37,9 +43,13 @@ from app.domain.models import (
     LocalJob,
     LocalJobKind,
     MediaExport,
+    PromptImprovement,
+    PromptImprovementList,
+    PromptPurpose,
     Readiness,
     ReadinessCheck,
     Run,
+    RunPhase,
     RunStatus,
     RunStatusResponse,
     RunTelemetry,
@@ -49,10 +59,12 @@ from app.domain.models import (
     StopRunResponse,
     TelemetryExport,
     ToolManifest,
+    UpdateRunPhaseRequest,
 )
 from app.repositories.analysis import AnalysisRepository
 from app.repositories.database import Database, DatabaseError
 from app.repositories.exports import ExportRepository
+from app.repositories.prompts import PromptImprovementRepository
 from app.repositories.runs import RunRepository
 from app.services.analysis_jobs import AnalysisJobService
 from app.services.capabilities import MODELS
@@ -65,11 +77,13 @@ from app.services.generation import GenerationService
 from app.services.jobs import RunJobRunner
 from app.services.lineage import LineageService
 from app.services.openai_adapter import MockImageAdapter, OpenAIImageAdapter
+from app.services.phases import PhaseService
 from app.services.pricing import PricingService
+from app.services.prompt_assistant import PromptAssistantService
 from app.services.storage import MEDIA_TYPES, StorageService
 from app.services.telemetry import TelemetryService
 
-VERSION = "2.3.0-alpha.1"
+VERSION = "2.4.0-alpha.1"
 
 
 def create_app(
@@ -84,6 +98,7 @@ def create_app(
     repository = RunRepository(database)
     analysis_repository = AnalysisRepository(database)
     export_repository = ExportRepository(database)
+    prompt_repository = PromptImprovementRepository(database)
     provider = adapter or (
         MockImageAdapter(
             runtime.image_telephone_mock_delay_ms,
@@ -94,7 +109,7 @@ def create_app(
         else OpenAIImageAdapter()
     )
     pricing = PricingService()
-    telemetry = TelemetryService()
+    telemetry = TelemetryService(prompt_repository)
     service = GenerationService(  # type: ignore[arg-type]
         repository, storage, provider, runtime.openai_api_key, pricing
     )
@@ -105,6 +120,19 @@ def create_app(
         runner_factory(service.execute) if runner_factory else RunJobRunner(service.execute)
     )
     lineage = LineageService(repository, storage, pricing)
+    phases = PhaseService(repository, prompt_repository)
+    prompt_assistant = PromptAssistantService(
+        prompt_repository,
+        repository,
+        storage,
+        runtime.openai_api_key,
+        runtime.image_telephone_prompt_model,
+        runtime.image_telephone_prompt_reasoning_effort,
+        runtime.image_telephone_prompt_max_output_tokens,
+        runtime.image_telephone_prompt_context_max_edge,
+        runtime.image_telephone_prompt_max_retries,
+        runtime.image_telephone_mock_generation,
+    )
     comparisons = ComparisonService(repository, analysis_repository, storage)
     analysis_jobs = AnalysisJobService(analysis_repository, lineage, comparisons)
     export_capabilities = ExportCapabilityService(runtime.image_telephone_ffmpeg_path)
@@ -153,6 +181,8 @@ def create_app(
     app.state.analysis_job_service = analysis_jobs
     app.state.export_service = export_service
     app.state.export_capabilities = export_capabilities
+    app.state.phase_service = phases
+    app.state.prompt_assistant_service = prompt_assistant
 
     @app.exception_handler(AppError)
     async def app_error_handler(request: Request, error: AppError) -> JSONResponse:
@@ -276,6 +306,9 @@ def create_app(
                 "export.progress",
                 "export.cancel",
                 "export.download",
+                "run.phases",
+                "prompt.assistance",
+                "prompt.assistance.imageContext",
             ],
             apiVersion="v1",
             healthEndpoint="/health",
@@ -292,6 +325,7 @@ def create_app(
             mockGeneration=runtime.image_telephone_mock_generation,
             maxUploadBytes=runtime.max_upload_bytes,
             supportedMediaTypes=list(MEDIA_TYPES),
+            promptAssistant=prompt_assistant.capabilities(),
         )
 
     @app.get("/api/export-capabilities", response_model=ExportCapabilities)
@@ -344,7 +378,11 @@ def create_app(
             currentStep=current_step,
             requestedIterations=run.requestedIterations,
             completedIterations=run.completedIterations,
-            progressPercent=round((run.completedIterations / run.requestedIterations) * 100),
+            progressPercent=(
+                round((run.completedIterations / run.requestedIterations) * 100)
+                if run.requestedIterations
+                else 0
+            ),
             elapsedMs=max(0, elapsed_ms),
         )
 
@@ -368,6 +406,7 @@ def create_app(
         estimated_budget_micro_usd: Annotated[
             int | None, Form(alias="estimatedBudgetMicroUsd", ge=0)
         ] = None,
+        phases_json: Annotated[str | None, Form(alias="phases")] = None,
     ) -> Run:
         settings = ImageGenerationSettings(
             model=model,
@@ -381,6 +420,15 @@ def create_app(
             background=background,
             moderation=moderation,
         )
+        phase_plan = None
+        if phases_json is not None:
+            try:
+                phase_plan = TypeAdapter(list[CreateRunPhaseRequest]).validate_json(phases_json)
+            except ValidationError as error:
+                raise public_error(
+                    "validation_error", "The phase plan could not be validated."
+                ) from error
+        validate_prompt_improvements(phase_plan or [])
         return service.create_draft(
             image.file,
             image.filename or "source",
@@ -394,6 +442,7 @@ def create_app(
             output_format,
             estimated_budget_micro_usd,
             settings,
+            phase_plan,
         )
 
     app.post("/api/runs/from-image", response_model=Run, status_code=201)(create_image_run)
@@ -401,6 +450,18 @@ def create_app(
 
     @app.post("/api/runs/from-prompt", response_model=Run, status_code=201)
     def create_prompt_run(request: CreatePromptRunRequest) -> Run:
+        validate_prompt_improvements(request.phases or [])
+        if request.initialPromptImprovementId:
+            improvement = prompt_repository.get(request.initialPromptImprovementId)
+            if (
+                improvement is None
+                or improvement.purpose is not PromptPurpose.INITIAL_GENERATION
+                or improvement.acceptedPrompt != request.initialPrompt.strip()
+            ):
+                raise public_error(
+                    "prompt_improvement_invalid",
+                    "The accepted prompt improvement does not match the initial prompt.",
+                )
         return service.create_prompt_draft(
             request.name,
             request.initialPrompt,
@@ -408,7 +469,84 @@ def create_app(
             request.iterations,
             request.settings,
             request.estimatedBudgetMicroUsd,
+            request.phases,
+            request.initialPromptImprovementId,
         )
+
+    def validate_prompt_improvements(plan: list[CreateRunPhaseRequest]) -> None:
+        for phase in plan:
+            if not phase.promptImprovementId:
+                continue
+            improvement = prompt_repository.get(phase.promptImprovementId)
+            if (
+                improvement is None
+                or improvement.purpose is not PromptPurpose.ITERATION_EDIT
+                or improvement.acceptedPrompt != phase.prompt.strip()
+            ):
+                raise public_error(
+                    "prompt_improvement_invalid",
+                    "An accepted prompt improvement does not match its phase prompt.",
+                )
+
+    @app.get("/api/runs/{run_id}/phases", response_model=list[RunPhase])
+    def list_phases(run_id: str) -> list[RunPhase]:
+        return phases.list(run_id)
+
+    @app.post("/api/runs/{run_id}/phases", response_model=RunPhase, status_code=201)
+    def append_phase(
+        run_id: str,
+        request: AppendRunPhaseRequest,
+        x_openai_api_key: Annotated[str | None, Header()] = None,
+    ) -> RunPhase:
+        phase = phases.append(run_id, request)
+        if request.startImmediately:
+            queued, api_key = service.queue_start(run_id, x_openai_api_key)
+            if not job_runner.submit(run_id, api_key):  # type: ignore[attr-defined]
+                raise public_error("run_active", "This run already has an active worker.")
+            refreshed = repository.phase(queued.id, phase.id)
+            assert refreshed is not None
+            return refreshed
+        return phase
+
+    @app.patch("/api/runs/{run_id}/phases/{phase_id}", response_model=RunPhase)
+    def update_phase(run_id: str, phase_id: str, request: UpdateRunPhaseRequest) -> RunPhase:
+        return phases.update(run_id, phase_id, request)
+
+    @app.delete("/api/runs/{run_id}/phases/{phase_id}", response_model=DeleteRunPhaseResponse)
+    def delete_phase(run_id: str, phase_id: str) -> DeleteRunPhaseResponse:
+        return phases.delete(run_id, phase_id)
+
+    @app.post("/api/prompt-improvements", response_model=PromptImprovement, status_code=201)
+    def improve_prompt(
+        request: CreatePromptImprovementRequest,
+        x_openai_api_key: Annotated[str | None, Header()] = None,
+    ) -> PromptImprovement:
+        return prompt_assistant.improve(request, x_openai_api_key)
+
+    @app.get("/api/runs/{run_id}/prompt-improvements", response_model=PromptImprovementList)
+    def list_prompt_improvements(run_id: str) -> PromptImprovementList:
+        get_run(run_id)
+        return PromptImprovementList(items=prompt_repository.list_for_run(run_id))
+
+    @app.post(
+        "/api/prompt-improvements/{improvement_id}/accept",
+        response_model=PromptImprovement,
+    )
+    def accept_prompt_improvement(
+        improvement_id: str, request: AcceptPromptImprovementRequest
+    ) -> PromptImprovement:
+        return prompt_assistant.accept(improvement_id, request)
+
+    @app.post(
+        "/api/prompt-improvements/{improvement_id}/reject",
+        response_model=PromptImprovement,
+    )
+    def reject_prompt_improvement(improvement_id: str) -> PromptImprovement:
+        return prompt_assistant.reject(improvement_id)
+
+    @app.delete("/api/prompt-improvements/{improvement_id}")
+    def delete_prompt_improvement(improvement_id: str) -> dict[str, object]:
+        return {"id": improvement_id, "deleted": prompt_assistant.delete(improvement_id)}
 
     @app.post("/api/runs/{run_id}/start", response_model=Run, status_code=202)
     def start_run(

@@ -93,6 +93,7 @@ export function ExportsView({
   const [lastHold, setLastHold] = useState(1500);
   const [frameLabels, setFrameLabels] = useState(true);
   const [branchLabels, setBranchLabels] = useState(true);
+  const [phaseLabels, setPhaseLabels] = useState(true);
   const [promptCaptions, setPromptCaptions] = useState(false);
   const [outputName, setOutputName] = useState("image-telephone-export");
   const [mp4Quality, setMp4Quality] = useState<"high" | "balanced" | "small">(
@@ -213,6 +214,7 @@ export function ExportsView({
         backgroundColor: background,
         includeFrameLabels: frameLabels,
         includeBranchLabels: branchLabels,
+        includePhaseLabels: phaseLabels,
         includePromptCaptions: promptCaptions,
         promptCaptionMaxCharacters: 160,
       });
@@ -245,6 +247,7 @@ export function ExportsView({
         lastFrameHoldMs: lastHold,
         includeFrameLabels: frameLabels,
         includeBranchLabels: branchLabels,
+        includePhaseLabels: phaseLabels,
         includePromptCaptions: promptCaptions,
         promptCaptionMaxCharacters: 160,
         outputName,
@@ -378,6 +381,9 @@ export function ExportsView({
                   alt={`${frame.label} from ${frame.runName}`}
                 />
                 <span>{frame.label}</span>
+                {frame.phaseBoundaryBefore && frame.phaseName && (
+                  <span className="phase-marker">{frame.phaseName}</span>
+                )}
               </div>
             ))}
           </div>
@@ -415,6 +421,34 @@ export function ExportsView({
               />
             </Field>
           </div>
+          {(sequence?.phaseBoundaries.length ?? 0) > 0 && (
+            <div
+              className="phase-range-markers"
+              aria-label="Phase export ranges"
+            >
+              {sequence?.phaseBoundaries.map((boundary, index) => {
+                const next =
+                  sequence.phaseBoundaries[index + 1]?.beforeFrameIndex;
+                return (
+                  <Button
+                    variant="quiet"
+                    key={boundary.phaseId}
+                    onClick={() =>
+                      setRange([
+                        boundary.beforeFrameIndex,
+                        Math.max(
+                          boundary.beforeFrameIndex,
+                          (next ?? sequence.frames.length) - 1,
+                        ),
+                      ])
+                    }
+                  >
+                    {boundary.phaseName}
+                  </Button>
+                );
+              })}
+            </div>
+          )}
         </Panel>
 
         <Panel className="export-settings-panel">
@@ -616,6 +650,14 @@ export function ExportsView({
                 onChange={(event) => setBranchLabels(event.target.checked)}
               />{" "}
               Branch labels
+            </label>
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={phaseLabels}
+                onChange={(event) => setPhaseLabels(event.target.checked)}
+              />
+              Phase labels
             </label>
             <label>
               <input

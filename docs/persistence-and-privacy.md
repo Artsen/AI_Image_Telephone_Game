@@ -19,3 +19,11 @@ Comparison analysis is entirely local. Images are decoded from managed storage a
 Media export is also entirely local. Manifests can include prompt snapshots only when requested,
 but never include keys, authorization headers, raw provider responses, absolute paths, or SQLite.
 Temporary frames and partial outputs are cleaned on success, failure, cancellation, and recovery.
+
+# Prompt assistance records
+
+Prompt assistance persists prompt text, the structured suggestion, acceptance disposition,
+safe request metadata, token usage, estimated cost, latency, and version identifiers in SQLite.
+Temporary and environment API keys, raw provider responses, and base64 image context are never
+stored. Image context is created in memory from a successful run-owned artifact, downscaled, and
+sent only for the requested assistance call. Responses requests set `store=false`.

@@ -70,3 +70,19 @@ retry reuses the immutable `export_frames` snapshot.
 Export settings are a discriminated union on `format`: `mp4`, `gif`, `animatedWebp`,
 `contactSheet`, or `sequenceZip`. Shared fields define sequence scope/range, resolution, fit,
 background, timing, overlays, and output name; each format accepts only its bounded options.
+
+# Prompt phase endpoints
+
+- `GET /api/runs/{runId}/phases` returns the ordered persisted plan.
+- `POST /api/runs/{runId}/phases` appends a phase and can start it immediately.
+- `PATCH /api/runs/{runId}/phases/{phaseId}` edits a planned phase using `expectedRevision`.
+- `DELETE /api/runs/{runId}/phases/{phaseId}` deletes only unstarted planned work.
+- `POST /api/prompt-improvements` creates an opt-in structured suggestion.
+- `GET /api/runs/{runId}/prompt-improvements` returns safe stored suggestion records.
+- `POST /api/prompt-improvements/{id}/accept` explicitly applies or associates a suggestion.
+- `POST /api/prompt-improvements/{id}/reject` records rejection without changing prompt text.
+- `DELETE /api/prompt-improvements/{id}` deletes the assistance record; step snapshots remain.
+
+The legacy `prompt`, `iterationPrompt`, `iterations`, and `/continue` fields remain supported.
+New clients should send a `phases` array. Multipart image creation sends that array as JSON in
+the `phases` form field.
