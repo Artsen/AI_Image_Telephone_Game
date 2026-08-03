@@ -117,6 +117,94 @@ test("run three steps, append two, refresh, and delete", async ({
   expect(errors).toEqual([]);
 });
 
+test("generate candidates, compare choices, select, and continue", async ({
+  page,
+}, testInfo) => {
+  const runName = `Candidate workflow ${testInfo.project.name}-${Date.now()}`;
+  const errors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  await page.goto("/");
+  await page
+    .locator("input[type=file]")
+    .setInputFiles(path.join(process.cwd(), "e2e", "fixtures", "source.png"));
+  await page.getByLabel("Run name").fill(runName);
+  await page.getByRole("spinbutton", { name: "Iterations" }).fill("1");
+  await page.getByRole("button", { name: "Start 1-step run" }).click();
+  await expect(
+    page.getByRole("region", { name: "Run progress" }),
+  ).toContainText("1 of 1 complete");
+
+  await page.getByRole("button", { name: "Add another phase" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add an evolution phase" });
+  await dialog.getByLabel("Phase name").fill("Candidate decision");
+  await dialog
+    .getByLabel("Relative edit prompt")
+    .fill("Create a visible palette variation while preserving the layout");
+  await dialog.getByLabel("Additional steps").fill("2");
+  await dialog.getByText("Candidate set", { exact: true }).click();
+  await dialog.getByLabel("Candidate count").selectOption("4");
+  await expect(
+    dialog.getByRole("button", { name: "Generate 4 candidates" }),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Generate 4 candidates" }).click();
+
+  await expect(page.getByText("Choose the next frame")).toBeVisible();
+  await expect(page.getByAltText("Candidate D")).toBeVisible();
+  await expect(
+    page.getByText("awaitingSelection", { exact: true }).first(),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  const decisionA11y = await new AxeBuilder({ page })
+    .include(".candidate-decision")
+    .analyze();
+  expect(
+    decisionA11y.violations.filter((item) =>
+      ["serious", "critical"].includes(item.impact ?? ""),
+    ),
+  ).toEqual([]);
+  await testInfo.attach("candidate-decision-grid", {
+    body: await page.screenshot({ fullPage: true }),
+    contentType: "image/png",
+  });
+
+  const compare = page.getByLabel("Compare");
+  await compare.nth(0).check();
+  await compare.nth(1).check();
+  await page.getByRole("button", { name: "Difference" }).click();
+  await expect(
+    page.locator(".candidate-compare-stage.difference"),
+  ).toBeVisible();
+  await testInfo.attach("candidate-difference", {
+    body: await page.screenshot({ fullPage: true }),
+    contentType: "image/png",
+  });
+
+  await page.getByRole("button", { name: "Use this frame" }).nth(1).click();
+  const confirm = page.getByRole("alertdialog", {
+    name: "Commit this candidate?",
+  });
+  await expect(confirm).toContainText(
+    "Other candidates remain in the decision history",
+  );
+  await confirm.getByRole("button", { name: "Commit and continue" }).click();
+  await expect(
+    page.getByRole("region", { name: "Run progress" }),
+  ).toContainText("3 of 3 complete");
+  await expect(page.getByRole("button", { name: /^Step 2 / })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Step 3 / })).toBeVisible();
+  await testInfo.attach("candidate-selected-sequence", {
+    body: await page.screenshot({ fullPage: true }),
+    contentType: "image/png",
+  });
+  expect(errors).toEqual([]);
+});
+
 test("stop after current step, preserve output, and continue", async ({
   page,
 }, testInfo) => {
