@@ -28,6 +28,28 @@ flowchart LR
 
 The browser owns interaction state and renders only public contracts. FastAPI owns validation and error normalization. Services orchestrate work without knowing HTTP details. Repositories map domain concepts to SQLite, while `StorageService` is the only component allowed to resolve artifact paths.
 
+## Export pipeline
+
+```mermaid
+flowchart LR
+  Sequence[Sequence projection] --> Snapshot[Immutable export snapshot]
+  Snapshot --> Frames[(export_frames)]
+  Snapshot --> Job[mediaExport local job]
+  Job --> Renderer[Shared frame renderer]
+  Renderer --> Pillow[Pillow GIF/WebP/contact sheet]
+  Renderer --> FFmpeg[Optional FFmpeg MP4]
+  Frames --> ZIP[zipfile sequence package]
+  Pillow --> Validate[Output validation]
+  FFmpeg --> Validate
+  ZIP --> Validate
+  Validate --> Storage[data/exports]
+  Storage --> History[Export history and download]
+```
+
+Export and drift jobs share the generic local-job contract but run in separate bounded worker
+pools. Export settings and ordered frame metadata are committed before execution. Encoders read
+only that snapshot and resolve source files through managed storage.
+
 ## Generation sequence
 
 ```mermaid
@@ -73,6 +95,9 @@ erDiagram
   ARTIFACT ||--o{ COMPARISON : side_A
   ARTIFACT ||--o{ COMPARISON : side_B
   RUN ||--o{ LOCAL_JOB : analyzes
+  RUN ||--o{ EXPORT : sources
+  EXPORT ||--o{ EXPORT_FRAME : snapshots
+  EXPORT ||--o{ LOCAL_JOB : processes
 ```
 
 A run owns an ordered sequence. A step index is one logical telephone iteration; provider and user retries add attempts to that step rather than duplicate result frames. Step settings and pricing versions are snapshotted. Artifacts store display metadata and an internal relative storage path; public responses expose IDs and API URLs only.
@@ -101,7 +126,7 @@ Workers are process-local and runs continue independently of browser navigation 
 ## Boundaries
 
 - **Frontend:** route-like view state, upload preview, theme, API response validation, and result presentation.
-- **Backend:** request validation, secrets, model capabilities, centralized retries, pricing, budget admission, orchestration, persistence, exports, and safe errors.
-- **Storage:** `data/sources`, `data/generated`, and `data/temporary`; all paths are root-confined.
+- **Backend:** request validation, secrets, model/export capabilities, centralized retries, pricing, budget admission, orchestration, persistence, exports, and safe errors.
+- **Storage:** `data/sources`, `data/generated`, `data/exports`, and `data/temporary`; all paths are root-confined.
 - **Public API:** camelCase UTC contracts. Database rows and absolute paths never cross this boundary.
 - **Tool hub:** `/api/tool-manifest`, `/health`, `/ready`, and future run polling provide discovery without direct SQLite access.

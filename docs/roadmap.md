@@ -2,11 +2,11 @@
 
 ## Current v2 foundation
 
-Sequential image editing, persistent History, continuation and deletion, versioned cost estimates, provider attempt telemetry, estimated budgets, stop-after-current, logical retry, JSON/CSV telemetry exports, stable lineages, arbitrary-frame branching, local comparisons, and perceptual drift analysis.
+Sequential image editing, persistent History, continuation and deletion, versioned cost estimates, provider attempt telemetry, estimated budgets, stop-after-current, logical retry, JSON/CSV telemetry exports, stable lineages, arbitrary-frame branching, local comparisons, perceptual drift analysis, and persistent local MP4/GIF/animated-WebP/contact-sheet/ZIP exports.
 
 ## Next pull request
 
-Add video, GIF, and sequence exports. Export inputs should consume the existing deterministic run/lineage sequence projection rather than reconstructing order from artifact timestamps.
+Add masks, multiple image references, candidate generation, and automatic branch fan-out.
 
 ## Later
 

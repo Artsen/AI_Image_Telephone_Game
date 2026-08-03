@@ -6,7 +6,8 @@ The original Streamlit prototype is preserved under [`legacy/streamlit`](legacy/
 
 ## Quick start
 
-Requirements: Python 3.12+, Node.js 20+, and an OpenAI API key.
+Requirements: Python 3.12+ and Node.js 20+. Generation needs an OpenAI API key;
+local exports do not. MP4 additionally needs an optional FFmpeg build with `libx264`.
 
 ```powershell
 python -m venv .venv
@@ -33,7 +34,10 @@ npm run build
 npm run check
 ```
 
-See [getting started](docs/getting-started.md), [architecture](docs/architecture.md), [API contracts](docs/api-contracts.md), [privacy](docs/persistence-and-privacy.md), [testing](docs/testing.md), and the [roadmap](docs/roadmap.md).
+See [getting started](docs/getting-started.md), [architecture](docs/architecture.md),
+[API contracts](docs/api-contracts.md), [media exports](docs/media-and-sequence-exports.md),
+[FFmpeg setup](docs/ffmpeg-setup.md), [privacy](docs/persistence-and-privacy.md),
+[testing](docs/testing.md), and the [roadmap](docs/roadmap.md).
 
 ## Workflow
 
@@ -41,4 +45,10 @@ Choose 1 to 50 iterations, review the pricing estimate and optional estimated sp
 
 Compare any two frames with side-by-side, wipe, overlay, and absolute-difference views. Local perceptual analysis calculates a versioned Drift Index for an entire run or lineage path without making provider requests. Any successful frame can start an independently stored branch with its own prompt, settings, telemetry, and continuation lifecycle.
 
-Telemetry is exportable as JSON or one-row-per-attempt CSV. Cost values are estimates based on recorded usage and the app's pricing catalog. Your OpenAI invoice is the billing source of truth. Video, GIF, contact-sheet, and sequence export packages remain deferred.
+Telemetry is exportable as JSON or one-row-per-attempt CSV. Cost values are estimates based
+on recorded usage and the app's pricing catalog. Your OpenAI invoice is the billing source of
+truth.
+
+The Exports workspace converts run-local or full lineage-path sequences into MP4, GIF,
+animated WebP, PNG/JPEG contact sheets, and versioned ZIP packages. These jobs are local,
+persist progress across refresh, support cancellation/retry, and create no provider cost.
