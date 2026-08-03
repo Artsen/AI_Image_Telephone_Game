@@ -109,11 +109,20 @@ export function HistoryView({
                       </div>
                       <div className="history-details">
                         <strong>{run.name}</strong>
+                        <small className="origin-badge">
+                          {originLabel(run.originType)}
+                        </small>
                         <span>
                           <Clock3 size={14} />
                           {new Date(run.createdAt).toLocaleString()}
                         </span>
                       </div>
+                      <span
+                        className="history-prompt"
+                        title={run.initialPrompt ?? run.iterationPrompt}
+                      >
+                        {run.initialPrompt ?? run.iterationPrompt}
+                      </span>
                       <span className="history-progress">
                         {run.completedIterations} / {run.requestedIterations}{" "}
                         steps
@@ -194,4 +203,12 @@ function usd(value: string) {
 function formatDuration(value: number | null) {
   if (value === null) return "-";
   return value < 1000 ? `${value} ms` : `${(value / 1000).toFixed(1)} s`;
+}
+
+function originLabel(origin: Run["originType"]) {
+  return origin === "textPrompt"
+    ? "Prompt"
+    : origin === "branch"
+      ? "Branch"
+      : "Upload";
 }

@@ -1,5 +1,44 @@
 import { z } from "zod";
 
+export const runOriginSchema = z.enum([
+  "uploadedImage",
+  "textPrompt",
+  "branch",
+]);
+export const generationOperationSchema = z.enum(["generate", "edit"]);
+export const generationSettingsSchema = z
+  .object({
+    model: z.string().default("gpt-image-2"),
+    quality: z.string().default("medium"),
+    sizeMode: z.enum(["auto", "preset", "custom"]).default("auto"),
+    size: z.string().default("auto"),
+    width: z.number().int().nullable().default(null),
+    height: z.number().int().nullable().default(null),
+    outputFormat: z.enum(["png", "jpeg", "webp"]).default("png"),
+    outputCompression: z
+      .number()
+      .int()
+      .min(0)
+      .max(100)
+      .nullable()
+      .default(null),
+    background: z.string().default("auto"),
+    moderation: z.string().default("auto"),
+  })
+  .strict()
+  .default({
+    model: "gpt-image-2",
+    quality: "medium",
+    sizeMode: "auto",
+    size: "auto",
+    width: null,
+    height: null,
+    outputFormat: "png",
+    outputCompression: null,
+    background: "auto",
+    moderation: "auto",
+  });
+
 export const artifactSchema = z
   .object({
     id: z.string(),
@@ -49,8 +88,10 @@ export const stepSchema = z
     runId: z.string(),
     index: z.number().int(),
     status: z.enum(["queued", "running", "completed", "failed", "canceled"]),
-    inputArtifactId: z.string(),
+    inputArtifactId: z.string().nullable(),
     outputArtifactId: z.string().nullable(),
+    operation: generationOperationSchema.default("edit"),
+    settings: generationSettingsSchema,
     model: z.string(),
     resolvedModel: z.string().nullable().default(null),
     size: z.string().default("auto"),
@@ -96,8 +137,9 @@ export const runSchema = z
       "failed",
       "canceled",
     ]),
-    sourceFileName: z.string(),
-    sourceArtifactId: z.string(),
+    sourceFileName: z.string().nullable(),
+    sourceArtifactId: z.string().nullable(),
+    originType: runOriginSchema.default("uploadedImage"),
     lineageId: z.string().default(""),
     parentRunId: z.string().nullable().default(null),
     branchSourceArtifactId: z.string().nullable().default(null),
@@ -107,6 +149,9 @@ export const runSchema = z
     branchSourceFrameLabel: z.string().nullable().default(null),
     branchedAt: z.iso.datetime().nullable().default(null),
     prompt: z.string(),
+    initialPrompt: z.string().nullable().default(null),
+    iterationPrompt: z.string().default(""),
+    settings: generationSettingsSchema,
     model: z.string(),
     resolvedModel: z.string().nullable().default(null),
     size: z.string().default("auto"),
@@ -142,6 +187,26 @@ export const modelSchema = z
     supportedSizes: z.array(z.string()),
     supportedQualities: z.array(z.string()),
     supportedFormats: z.array(z.string()),
+    operations: z
+      .array(generationOperationSchema)
+      .default(["generate", "edit"]),
+    qualities: z.array(z.string()).default([]),
+    sizeModes: z
+      .array(z.enum(["auto", "preset", "custom"]))
+      .default(["auto", "preset"]),
+    sizePresets: z.array(z.string()).default([]),
+    customSize: z.record(z.string(), z.number().int()).default({}),
+    outputFormats: z.array(z.string()).default([]),
+    compressionFormats: z.array(z.string()).default([]),
+    backgrounds: z.array(z.string()).default(["auto"]),
+    moderationLevels: z.array(z.string()).default(["auto"]),
+    moderationOperations: z
+      .array(generationOperationSchema)
+      .default(["generate"]),
+    supportsTransparency: z.boolean().default(false),
+    supportsInputFidelity: z.boolean().default(false),
+    maxOutputs: z.number().int().default(1),
+    verifiedAt: z.string().default(""),
   })
   .strict();
 export const configSchema = z
@@ -202,6 +267,11 @@ export const sequenceProjectionSchema = z
     ),
     complete: z.boolean(),
     warnings: z.array(z.string()),
+    originType: runOriginSchema.default("uploadedImage"),
+    firstOperation: generationOperationSchema.default("edit"),
+    includesSourceFrame: z.boolean().default(true),
+    generatedFrameCount: z.number().int().default(0),
+    driftBaseline: z.enum(["source", "firstGeneratedFrame"]).default("source"),
   })
   .strict();
 export const lineageRunSchema = z
@@ -217,6 +287,9 @@ export const lineageRunSchema = z
     createdAt: z.iso.datetime(),
     completedIterations: z.number().int(),
     requestedIterations: z.number().int(),
+    originType: runOriginSchema.default("uploadedImage"),
+    initialPrompt: z.string().nullable().default(null),
+    iterationPrompt: z.string().default(""),
   })
   .strict();
 export const lineageSchema = z
@@ -271,6 +344,7 @@ export const driftSeriesSchema = z
           frame: frameReferenceSchema,
           previous: comparisonSchema.nullable(),
           source: comparisonSchema.nullable(),
+          baseline: comparisonSchema.nullable().default(null),
         })
         .strict(),
     ),
@@ -374,6 +448,12 @@ export const runTelemetrySchema = z
     size: z.string(),
     quality: z.string(),
     outputFormat: z.string(),
+    originType: runOriginSchema.default("uploadedImage"),
+    initialPrompt: z.string().nullable().default(null),
+    iterationPrompt: z.string().default(""),
+    settings: generationSettingsSchema,
+    generateOperations: z.number().int().default(0),
+    editOperations: z.number().int().default(0),
     requestedIterations: z.number().int(),
     completedIterations: z.number().int(),
     failedLogicalIterations: z.number().int(),
@@ -401,6 +481,9 @@ export const runTelemetrySchema = z
   })
   .strict();
 export type Artifact = z.infer<typeof artifactSchema>;
+export type RunOriginType = z.infer<typeof runOriginSchema>;
+export type GenerationOperation = z.infer<typeof generationOperationSchema>;
+export type ImageGenerationSettings = z.infer<typeof generationSettingsSchema>;
 export type Run = z.infer<typeof runSchema>;
 export type FrameReference = z.infer<typeof frameReferenceSchema>;
 export type SequenceProjection = z.infer<typeof sequenceProjectionSchema>;

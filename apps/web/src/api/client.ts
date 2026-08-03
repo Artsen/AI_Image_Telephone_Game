@@ -23,6 +23,7 @@ import {
   type Lineage,
   type LocalJob,
   type SequenceProjection,
+  type ImageGenerationSettings,
 } from "@image-telephone/contracts";
 import { z } from "zod";
 
@@ -49,11 +50,27 @@ export const api = {
     parse(await fetch("/api/runs"), runListSchema),
   run: async (id: string): Promise<Run> =>
     parse(await fetch(`/api/runs/${id}`), runSchema),
-  createRun: async (form: FormData): Promise<Run> =>
+  createImageRun: async (form: FormData): Promise<Run> =>
     parse(
-      await fetch("/api/runs", {
+      await fetch("/api/runs/from-image", {
         method: "POST",
         body: form,
+      }),
+      runSchema,
+    ),
+  createPromptRun: async (request: {
+    name: string;
+    initialPrompt: string;
+    iterationPrompt: string;
+    iterations: number;
+    settings: ImageGenerationSettings;
+    estimatedBudgetMicroUsd?: number;
+  }): Promise<Run> =>
+    parse(
+      await fetch("/api/runs/from-prompt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
       }),
       runSchema,
     ),
@@ -63,6 +80,7 @@ export const api = {
     quality: string;
     iterations: number;
     completedCostMicroUsd?: number;
+    originType?: "uploadedImage" | "textPrompt" | "branch";
   }): Promise<CostEstimate> =>
     parse(
       await fetch("/api/cost-estimates", {

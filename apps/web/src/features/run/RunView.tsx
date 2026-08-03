@@ -300,7 +300,7 @@ export function RunView({
 
       <section className="sequence-section">
         <SectionHeader
-          eyebrow={`${run.requestedIterations + 1} frames`}
+          eyebrow={`${run.requestedIterations + (run.sourceArtifact ? 1 : 0)} frames`}
           title="Telephone sequence"
         />
         <div className="sequence-grid">
@@ -323,7 +323,11 @@ export function RunView({
               <ArtifactTile
                 key={stepIndex}
                 artifact={artifact}
-                label={`Step ${stepIndex}`}
+                label={
+                  stepIndex === 1 && run.originType === "textPrompt"
+                    ? "First generated frame"
+                    : `Step ${stepIndex}`
+                }
                 status={step?.status ?? "completed"}
                 duration={step?.latencyMs}
                 selected={selected?.id === artifact.id}
@@ -378,6 +382,10 @@ export function RunView({
             <div className="metrics compact-metrics">
               <Metric label="Model" value={selectedStep?.model ?? "Original"} />
               <Metric
+                label="Operation"
+                value={selectedStep?.operation ?? "Source"}
+              />
+              <Metric
                 label="Resolved model"
                 value={selectedStep?.resolvedModel ?? "Not returned"}
               />
@@ -401,7 +409,7 @@ export function RunView({
               />
               <Metric
                 label="Input artifact"
-                value={selectedStep?.inputArtifactId ?? "Source"}
+                value={selectedStep?.inputArtifactId ?? "No image input"}
               />
               <Metric
                 label="Output artifact"

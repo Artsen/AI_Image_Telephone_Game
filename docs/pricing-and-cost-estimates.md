@@ -1,5 +1,13 @@
 # Pricing and cost estimates
 
+## Prompt origins and capabilities
+
+Capabilities and pricing were rechecked against the official OpenAI GPT Image 2 model, image generation guide, Images API reference, and pricing page on **2026-08-02**.
+
+A prompt-origin estimate represents one `generate` followed by `N - 1` edits. Image and branch estimates represent `N` edits. Input token charges cannot be known before provider usage returns and remain excluded from preflight estimates. Custom estimates scale the catalog square-output estimate by pixel area.
+
+Verified controls are quality auto/low/medium/high; PNG/JPEG/WebP with compression only for JPEG/WebP; auto/opaque backgrounds; generate-only auto/low moderation; and one output. Custom edges must be multiples of 16, no edge may exceed 3840, aspect ratio is at most 3:1, and total area is 655,360 to 8,294,400 pixels. GPT Image 2 does not support transparent backgrounds, and `input_fidelity` is omitted because the model always uses high fidelity. Outputs above 2560 x 1440 total pixels are labeled experimental.
+
 ## Catalog
 
 Pricing is checked into `apps/api/app/services/pricing.py`; startup and normal requests never fetch the internet. The current entry is `openai-gpt-image-2-2026-08-02`, verified on 2026-08-02 against the official [OpenAI API pricing](https://developers.openai.com/api/docs/pricing#image-generation) and [image generation cost guide](https://developers.openai.com/api/docs/guides/image-generation#cost-and-latency).

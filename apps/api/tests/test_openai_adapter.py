@@ -16,8 +16,10 @@ class Images:
     def __init__(self, outcomes):
         self.outcomes = list(outcomes)
         self.calls = 0
+        self.last_kwargs = None
 
     def edit(self, **kwargs):
+        self.last_kwargs = kwargs
         outcome = self.outcomes[self.calls]
         self.calls += 1
         if isinstance(outcome, Exception):
@@ -40,6 +42,7 @@ def test_openai_adapter_success(tmp_path) -> None:
     assert result.image_bytes == image_bytes()
     assert result.retry_count == 0
     assert images.calls == 1
+    assert "moderation" not in images.last_kwargs
 
 
 def test_openai_adapter_retries_transient_failure(tmp_path) -> None:

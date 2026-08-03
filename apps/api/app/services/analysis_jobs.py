@@ -62,7 +62,14 @@ class AnalysisJobService:
             source_result = (
                 self._cached(source.artifactId, frame.artifactId) if source and index else None
             )
-            points.append(DriftPoint(frame=frame, previous=previous, source=source_result))
+            points.append(
+                DriftPoint(
+                    frame=frame,
+                    previous=previous,
+                    source=source_result,
+                    baseline=source_result,
+                )
+            )
         return DriftSeries(
             runId=run_id,
             sequence=sequence,

@@ -21,11 +21,13 @@ from app.domain.models import (
     ContinueRunRequest,
     CostEstimate,
     CostEstimateRequest,
+    CreatePromptRunRequest,
     DeleteRunResponse,
     DriftSeries,
     ErrorDetail,
     ErrorResponse,
     Health,
+    ImageGenerationSettings,
     Lineage,
     LocalAnalysisJob,
     Readiness,
@@ -45,17 +47,18 @@ from app.repositories.analysis import AnalysisRepository
 from app.repositories.database import Database, DatabaseError
 from app.repositories.runs import RunRepository
 from app.services.analysis_jobs import AnalysisJobService
+from app.services.capabilities import MODELS
 from app.services.comparison import ComparisonService
 from app.services.errors import AppError, public_error
 from app.services.generation import GenerationService
 from app.services.jobs import RunJobRunner
 from app.services.lineage import LineageService
-from app.services.openai_adapter import MODELS, MockImageAdapter, OpenAIImageAdapter
+from app.services.openai_adapter import MockImageAdapter, OpenAIImageAdapter
 from app.services.pricing import PricingService
 from app.services.storage import MEDIA_TYPES, StorageService
 from app.services.telemetry import TelemetryService
 
-VERSION = "2.1.0-alpha.1"
+VERSION = "2.2.0-alpha.1"
 
 
 def create_app(
@@ -215,6 +218,11 @@ def create_app(
             capabilities=[
                 "image.upload",
                 "image.generate",
+                "image.generate.fromPrompt",
+                "image.edit.sequential",
+                "image.output.png",
+                "image.output.jpeg",
+                "image.output.webp",
                 "job.progress",
                 "job.cancel",
                 "job.retry",
@@ -296,8 +304,7 @@ def create_app(
             elapsedMs=max(0, elapsed_ms),
         )
 
-    @app.post("/api/runs", response_model=Run, status_code=201)
-    def create_run(
+    def create_image_run(
         image: Annotated[UploadFile, File()],
         name: Annotated[str, Form()],
         prompt: Annotated[str, Form()],
@@ -306,10 +313,30 @@ def create_app(
         size: Annotated[str, Form()] = "auto",
         quality: Annotated[str, Form()] = "medium",
         output_format: Annotated[str, Form(alias="outputFormat")] = "png",
+        size_mode: Annotated[str, Form(alias="sizeMode")] = "auto",
+        width: Annotated[int | None, Form()] = None,
+        height: Annotated[int | None, Form()] = None,
+        output_compression: Annotated[
+            int | None, Form(alias="outputCompression", ge=0, le=100)
+        ] = None,
+        background: Annotated[str, Form()] = "auto",
+        moderation: Annotated[str, Form()] = "auto",
         estimated_budget_micro_usd: Annotated[
             int | None, Form(alias="estimatedBudgetMicroUsd", ge=0)
         ] = None,
     ) -> Run:
+        settings = ImageGenerationSettings(
+            model=model,
+            quality=quality,
+            sizeMode=size_mode,
+            size=size,
+            width=width,
+            height=height,
+            outputFormat=output_format,
+            outputCompression=output_compression,
+            background=background,
+            moderation=moderation,
+        )
         return service.create_draft(
             image.file,
             image.filename or "source",
@@ -322,6 +349,21 @@ def create_app(
             quality,
             output_format,
             estimated_budget_micro_usd,
+            settings,
+        )
+
+    app.post("/api/runs/from-image", response_model=Run, status_code=201)(create_image_run)
+    app.post("/api/runs", response_model=Run, status_code=201, deprecated=True)(create_image_run)
+
+    @app.post("/api/runs/from-prompt", response_model=Run, status_code=201)
+    def create_prompt_run(request: CreatePromptRunRequest) -> Run:
+        return service.create_prompt_draft(
+            request.name,
+            request.initialPrompt,
+            request.iterationPrompt,
+            request.iterations,
+            request.settings,
+            request.estimatedBudgetMicroUsd,
         )
 
     @app.post("/api/runs/{run_id}/start", response_model=Run, status_code=202)

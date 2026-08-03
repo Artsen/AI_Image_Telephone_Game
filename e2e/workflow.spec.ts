@@ -161,7 +161,7 @@ test("retry a failed logical iteration with mocked API contracts", async ({
       return route.fulfill({ json: browserEstimate });
     if (url.pathname === "/api/runs" && method === "GET")
       return route.fulfill({ json: [] });
-    if (url.pathname === "/api/runs" && method === "POST")
+    if (url.pathname === "/api/runs/from-image" && method === "POST")
       return route.fulfill({
         status: 201,
         json: { ...current, status: "draft", steps: [] },
@@ -205,6 +205,38 @@ test("retry a failed logical iteration with mocked API contracts", async ({
   await page.getByRole("button", { name: /^Step 1 / }).click();
   await page.getByText("Attempt history (2)").click();
   await expect(page.getByText("Attempt 2", { exact: true })).toBeVisible();
+});
+
+test("generate a prompt root and continue with an edit", async ({
+  page,
+}, testInfo) => {
+  const runName = `Prompt workflow ${testInfo.project.name}-${Date.now()}`;
+  await page.goto("/");
+  await page.getByRole("radio", { name: /Start from a prompt/ }).click();
+  await page.getByLabel("Run name").fill(runName);
+  await page
+    .getByLabel("Describe the first image")
+    .fill("A red chair centered in a bright white photography studio");
+  await page
+    .getByLabel(/Iteration prompt/)
+    .fill("Recreate the previous image faithfully without adding objects");
+  await page.getByRole("spinbutton", { name: "Iterations" }).fill("2");
+  await page.getByRole("button", { name: "Start 2-step run" }).click();
+  await expect(
+    page.getByRole("region", { name: "Run progress" }),
+  ).toContainText("2 of 2 complete");
+  await expect(
+    page.getByRole("button", { name: /First generated frame/ }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: /First generated frame/ }).click();
+  await expect(page.getByText("generate", { exact: true })).toBeVisible();
+  await page.getByLabel("Additional steps").fill("1");
+  await page.getByRole("button", { name: "Add 1 steps" }).click();
+  await expect(
+    page.getByRole("region", { name: "Run progress" }),
+  ).toContainText("3 of 3 complete");
+  await page.getByRole("button", { name: /^Step 3 / }).click();
+  await expect(page.getByText("edit", { exact: true })).toBeVisible();
 });
 
 test("main views have no serious accessibility violations", async ({

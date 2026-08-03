@@ -5,8 +5,10 @@ import uuid
 from app.domain.models import (
     BranchRunRequest,
     FrameReference,
+    GenerationOperation,
     Lineage,
     Run,
+    RunOriginType,
     SequenceBoundary,
     SequenceProjection,
     StepStatus,
@@ -14,8 +16,8 @@ from app.domain.models import (
 )
 from app.repositories.runs import RunRepository
 
+from .capabilities import legacy_settings, normalize_settings
 from .errors import public_error
-from .openai_adapter import MODELS
 from .pricing import PricingService
 from .storage import StorageService
 
@@ -43,19 +45,17 @@ class LineageService:
                 "invalid_branch_source", "Only successful frames can start a branch."
             )
 
-        model = request.model or parent.model
-        size = request.size or parent.size
-        quality = request.quality or parent.quality
-        output_format = request.outputFormat or parent.outputFormat
-        capabilities = next((item for item in MODELS if item.id == model), None)
-        if capabilities is None or size not in capabilities.supportedSizes:
-            raise public_error(
-                "validation_error", "The selected branch model or size is unsupported."
+        if request.settings:
+            settings = normalize_settings(request.settings)
+        elif any((request.model, request.size, request.quality, request.outputFormat)):
+            settings = legacy_settings(
+                request.model or parent.model,
+                request.size or parent.size,
+                request.quality or parent.quality,
+                request.outputFormat or parent.outputFormat,
             )
-        if quality not in capabilities.supportedQualities or output_format != "png":
-            raise public_error(
-                "validation_error", "The selected branch quality or format is unsupported."
-            )
+        else:
+            settings = parent.settings
 
         copied = self.storage.copy_as_source(row["storage_path"], row["media_type"])
         run_id = uuid.uuid4().hex
@@ -72,6 +72,7 @@ class LineageService:
                 "status": "draft",
                 "source_file_name": row["display_name"],
                 "source_artifact_id": copied.artifact_id,
+                "origin_type": RunOriginType.BRANCH.value,
                 "lineage_id": parent.lineageId,
                 "parent_run_id": parent.id,
                 "branch_source_artifact_id": request.artifactId,
@@ -81,12 +82,20 @@ class LineageService:
                 "branch_source_frame_label": frame_label,
                 "branched_at": created_at,
                 "prompt": prompt,
-                "model": model,
+                "initial_prompt": None,
+                "iteration_prompt": prompt,
+                "model": settings.model,
                 "resolved_model": None,
-                "size": size,
-                "quality": quality,
-                "output_format": output_format,
-                "pricing_version": self.pricing.resolve(model).version,
+                "size": settings.size,
+                "quality": settings.quality,
+                "output_format": settings.outputFormat,
+                "size_mode": settings.sizeMode.value,
+                "width": settings.width,
+                "height": settings.height,
+                "output_compression": settings.outputCompression,
+                "background": settings.background,
+                "moderation": settings.moderation,
+                "pricing_version": self.pricing.resolve(settings.model).version,
                 "requested_iterations": request.iterations,
                 "completed_iterations": 0,
                 "created_at": created_at,
@@ -127,7 +136,9 @@ class LineageService:
     def sequence(self, run_id: str, scope: str) -> SequenceProjection:
         run = self._run(run_id)
         if scope == "run":
-            return SequenceProjection(scope="run", frames=self._run_frames(run))
+            return SequenceProjection(
+                scope="run", frames=self._run_frames(run), **self._metadata(run)
+            )
         if scope != "lineagePath":
             raise public_error("validation_error", "Sequence scope must be run or lineagePath.")
         return self._lineage_path(run, set())
@@ -139,11 +150,12 @@ class LineageService:
                 frames=self._run_frames(run),
                 complete=False,
                 warnings=["A lineage cycle was detected; the sequence starts at this branch."],
+                **self._metadata(run),
             )
         visited.add(run.id)
         own = self._run_frames(run)
         if not run.branchSourceRunIdSnapshot:
-            return SequenceProjection(scope="lineagePath", frames=own)
+            return SequenceProjection(scope="lineagePath", frames=own, **self._metadata(run))
         parent = self.repository.get(run.parentRunId) if run.parentRunId else None
         if parent is None:
             return SequenceProjection(
@@ -154,6 +166,7 @@ class LineageService:
                     f"Parent run {run.branchSourceRunNameSnapshot or 'Unknown'} was deleted; "
                     "the preserved branch source is the earliest available frame."
                 ],
+                **self._metadata(run),
             )
         projection = self._lineage_path(parent, visited)
         source_index = None
@@ -197,7 +210,23 @@ class LineageService:
             ],
             complete=projection.complete,
             warnings=projection.warnings,
+            **self._metadata(run),
         )
+
+    @staticmethod
+    def _metadata(run: Run) -> dict[str, object]:
+        includes_source = run.sourceArtifactId is not None
+        return {
+            "originType": run.originType,
+            "firstOperation": (
+                GenerationOperation.GENERATE
+                if run.originType is RunOriginType.TEXT_PROMPT
+                else GenerationOperation.EDIT
+            ),
+            "includesSourceFrame": includes_source,
+            "generatedFrameCount": sum(step.status is StepStatus.COMPLETED for step in run.steps),
+            "driftBaseline": "source" if includes_source else "firstGeneratedFrame",
+        }
 
     @staticmethod
     def _run_frames(run: Run) -> list[FrameReference]:

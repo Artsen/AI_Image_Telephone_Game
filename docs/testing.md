@@ -1,5 +1,9 @@
 # Testing
 
+## Prompt-origin coverage
+
+Coverage asserts nullable source/input persistence, generate-then-edit dispatch, prompt snapshots, deterministic mock output, actual JPEG storage, custom-size rejection, baseline metadata, and idempotent migration.
+
 `npm run check` runs formatting checks, ESLint/Ruff, TypeScript, Vitest, Pytest, and production builds. `npm run test:e2e` runs desktop and Pixel 7 Playwright projects against a delayed mock provider and includes axe scans.
 
 Backend coverage includes catalog resolution, integer monetary precision, auto uncertainty, usage fallback, in-place migration, durable attempts, retry guidance, permanent failures, queued cancellation, stop-after-current, budget admission, logical retry identity, telemetry totals, CSV escaping, export privacy, restart recovery, physical branch copying, nested sequence projection, parent deletion, comparison caching, metric directionality, and full drift jobs. Frontend coverage includes estimate debounce, advanced settings, mock estimates, budget controls, progressive results, continuation, attempt disclosure, missing usage, request-ID copy, exports, deletion, historical payload defaults, comparison modes, metrics, and branch settings.

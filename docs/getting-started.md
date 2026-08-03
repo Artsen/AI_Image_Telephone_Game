@@ -1,5 +1,11 @@
 # Getting started
 
+## Starting a run
+
+Choose **Start from an image** to upload PNG, JPEG, or WebP and edit it on every step. Choose **Start from a prompt** to generate the first image from the initial prompt; the iteration prompt applies from step 2 onward. Results appear in the grid as each sequential request completes. Terminal runs can add another loop from the latest successful output.
+
+Advanced controls come from `/api/config`. JPEG and WebP expose compression; PNG does not. GPT Image 2 exposes auto and opaque backgrounds, not transparency.
+
 ## Requirements
 
 - Python 3.12 or newer
