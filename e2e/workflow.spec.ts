@@ -239,6 +239,67 @@ test("generate a prompt root and continue with an edit", async ({
   await expect(page.getByText("edit", { exact: true })).toBeVisible();
 });
 
+test("configure, preview, persist, and download a GIF export", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(90_000);
+  const runName = `Export workflow ${testInfo.project.name}-${Date.now()}`;
+  const errors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  await page.goto("/");
+  await page
+    .locator("input[type=file]")
+    .setInputFiles(path.join(process.cwd(), "e2e", "fixtures", "source.png"));
+  await page.getByLabel("Run name").fill(runName);
+  await page.getByRole("spinbutton", { name: "Iterations" }).fill("2");
+  await page.getByRole("button", { name: "Start 2-step run" }).click();
+  await expect(
+    page.getByRole("region", { name: "Run progress" }),
+  ).toContainText("2 of 2 complete");
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Exports" })).toBeVisible();
+  await page.getByRole("radio", { name: /Animated GIF/ }).click();
+  await page.getByLabel("Frame duration (ms)").fill("150");
+  await page.getByLabel("First-frame hold (ms)").fill("300");
+  await page.getByLabel("Last-frame hold (ms)").fill("450");
+  await page.getByLabel("Prompt captions").check();
+  await page.getByRole("button", { name: "Preview frame" }).click();
+  await expect(page.getByAltText("Rendered preview of Source")).toBeVisible();
+  await page.getByRole("button", { name: "Start export" }).click();
+  const history = page.locator(".export-history-row").first();
+  await expect(history).toContainText("completed", { timeout: 30_000 });
+  await testInfo.attach("completed-export", {
+    body: await page.screenshot({ fullPage: true }),
+    contentType: "image/png",
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Exports" }).click();
+  await expect(page.locator(".export-history-row").first()).toContainText(
+    "completed",
+  );
+  const download = page.waitForEvent("download");
+  await page
+    .locator(".export-history-row")
+    .first()
+    .getByRole("link", { name: "Download" })
+    .click();
+  expect((await download).suggestedFilename()).toContain(".gif");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  const results = await new AxeBuilder({ page }).analyze();
+  expect(
+    results.violations.filter((item) =>
+      ["serious", "critical"].includes(item.impact || ""),
+    ),
+  ).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
 test("main views have no serious accessibility violations", async ({
   page,
 }) => {
