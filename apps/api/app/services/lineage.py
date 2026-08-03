@@ -4,9 +4,11 @@ import uuid
 
 from app.domain.models import (
     BranchRunRequest,
+    CreateRunPhaseRequest,
     FrameReference,
     GenerationOperation,
     Lineage,
+    PhaseBoundary,
     Run,
     RunOriginType,
     SequenceBoundary,
@@ -18,6 +20,7 @@ from app.repositories.runs import RunRepository
 
 from .capabilities import legacy_settings, normalize_settings
 from .errors import public_error
+from .phases import phase_values
 from .pricing import PricingService
 from .storage import StorageService
 
@@ -64,50 +67,53 @@ class LineageService:
         prompt = (request.prompt if request.prompt is not None else parent.prompt).strip()
         if not prompt:
             raise public_error("validation_error", "A replication prompt is required.")
-        self.repository.insert(
-            "runs",
-            {
-                "id": run_id,
-                "name": (request.name or f"{parent.name} branch").strip(),
-                "status": "draft",
-                "source_file_name": row["display_name"],
-                "source_artifact_id": copied.artifact_id,
-                "origin_type": RunOriginType.BRANCH.value,
-                "lineage_id": parent.lineageId,
-                "parent_run_id": parent.id,
-                "branch_source_artifact_id": request.artifactId,
-                "branch_source_run_id_snapshot": parent.id,
-                "branch_source_run_name_snapshot": parent.name,
-                "branch_source_step_index": step.index if step else None,
-                "branch_source_frame_label": frame_label,
-                "branched_at": created_at,
-                "prompt": prompt,
-                "initial_prompt": None,
-                "iteration_prompt": prompt,
-                "model": settings.model,
-                "resolved_model": None,
-                "size": settings.size,
-                "quality": settings.quality,
-                "output_format": settings.outputFormat,
-                "size_mode": settings.sizeMode.value,
-                "width": settings.width,
-                "height": settings.height,
-                "output_compression": settings.outputCompression,
-                "background": settings.background,
-                "moderation": settings.moderation,
-                "pricing_version": self.pricing.resolve(settings.model).version,
-                "requested_iterations": request.iterations,
-                "completed_iterations": 0,
-                "created_at": created_at,
-                "started_at": None,
-                "completed_at": None,
-                "total_latency_ms": 0,
-                "estimated_cost_micro_usd": 0,
-                "estimated_budget_micro_usd": request.estimatedBudgetMicroUsd,
-                "stop_requested_at": None,
-                "stop_reason": None,
-                "stopped_at": None,
-            },
+        run_values = {
+            "id": run_id,
+            "name": (request.name or f"{parent.name} branch").strip(),
+            "status": "draft",
+            "source_file_name": row["display_name"],
+            "source_artifact_id": copied.artifact_id,
+            "origin_type": RunOriginType.BRANCH.value,
+            "lineage_id": parent.lineageId,
+            "parent_run_id": parent.id,
+            "branch_source_artifact_id": request.artifactId,
+            "branch_source_run_id_snapshot": parent.id,
+            "branch_source_run_name_snapshot": parent.name,
+            "branch_source_step_index": step.index if step else None,
+            "branch_source_frame_label": frame_label,
+            "branched_at": created_at,
+            "prompt": prompt,
+            "initial_prompt": None,
+            "iteration_prompt": prompt,
+            "model": settings.model,
+            "resolved_model": None,
+            "size": settings.size,
+            "quality": settings.quality,
+            "output_format": settings.outputFormat,
+            "size_mode": settings.sizeMode.value,
+            "width": settings.width,
+            "height": settings.height,
+            "output_compression": settings.outputCompression,
+            "background": settings.background,
+            "moderation": settings.moderation,
+            "pricing_version": self.pricing.resolve(settings.model).version,
+            "requested_iterations": request.iterations,
+            "completed_iterations": 0,
+            "created_at": created_at,
+            "started_at": None,
+            "completed_at": None,
+            "total_latency_ms": 0,
+            "estimated_cost_micro_usd": 0,
+            "estimated_budget_micro_usd": request.estimatedBudgetMicroUsd,
+            "stop_requested_at": None,
+            "stop_reason": None,
+            "stopped_at": None,
+        }
+        planned = [
+            CreateRunPhaseRequest(name="Phase 1", prompt=prompt, requestedSteps=request.iterations)
+        ]
+        self.repository.insert_run_with_phases(
+            run_values, phase_values(run_id, planned, 1, created_at)
         )
         self.repository.insert(
             "artifacts",
@@ -136,12 +142,18 @@ class LineageService:
     def sequence(self, run_id: str, scope: str) -> SequenceProjection:
         run = self._run(run_id)
         if scope == "run":
-            return SequenceProjection(
+            projection = SequenceProjection(
                 scope="run", frames=self._run_frames(run), **self._metadata(run)
+            )
+            return projection.model_copy(
+                update={"phaseBoundaries": self._phase_boundaries(projection.frames)}
             )
         if scope != "lineagePath":
             raise public_error("validation_error", "Sequence scope must be run or lineagePath.")
-        return self._lineage_path(run, set())
+        projection = self._lineage_path(run, set())
+        return projection.model_copy(
+            update={"phaseBoundaries": self._phase_boundaries(projection.frames)}
+        )
 
     def _lineage_path(self, run: Run, visited: set[str]) -> SequenceProjection:
         if run.id in visited:
@@ -257,6 +269,11 @@ class LineageService:
             kind=artifact.kind,
             operation=step.operation if step else None,
             promptSnapshot=step.promptSnapshot if step else None,
+            phaseId=step.phaseId if step else None,
+            phaseName=step.phaseNameSnapshot if step else None,
+            phaseOrdinal=step.phaseOrdinalSnapshot if step else None,
+            phaseStepIndex=step.phaseStepIndex if step else None,
+            phaseBoundaryBefore=bool(step and step.phaseStepIndex == 1),
             originType=run.originType,
             mediaType=artifact.mediaType,
             url=artifact.url,
@@ -264,6 +281,22 @@ class LineageService:
             height=artifact.height,
             createdAt=artifact.createdAt,
         )
+
+    @staticmethod
+    def _phase_boundaries(frames: list[FrameReference]) -> list[PhaseBoundary]:
+        return [
+            PhaseBoundary(
+                beforeFrameIndex=index,
+                phaseId=frame.phaseId,
+                phaseName=frame.phaseName,
+                phaseOrdinal=frame.phaseOrdinal,
+            )
+            for index, frame in enumerate(frames)
+            if frame.phaseBoundaryBefore
+            and frame.phaseId is not None
+            and frame.phaseName is not None
+            and frame.phaseOrdinal is not None
+        ]
 
     def _run(self, run_id: str) -> Run:
         run = self.repository.get(run_id)

@@ -7,12 +7,15 @@ from pathlib import Path
 from app.domain.models import (
     AttemptStatus,
     CostBasis,
+    CreateRunPhaseRequest,
     DeleteRunResponse,
     GenerationOperation,
     ImageGenerationSettings,
+    PhaseStatus,
     RetryStepResponse,
     Run,
     RunOriginType,
+    RunPhase,
     RunStatus,
     StepStatus,
     StopRunResponse,
@@ -30,6 +33,7 @@ from .openai_adapter import (
     MockImageAdapter,
     OpenAIImageAdapter,
 )
+from .phases import phase_values
 from .pricing import PricingService
 from .storage import StorageService, StoredImage
 
@@ -63,6 +67,7 @@ class GenerationService:
         output_format: str = "png",
         estimated_budget_micro_usd: int | None = None,
         settings: ImageGenerationSettings | None = None,
+        phases: list[CreateRunPhaseRequest] | None = None,
     ) -> Run:
         if not 1 <= iterations <= 50:
             raise public_error("validation_error", "Choose between 1 and 50 iterations.")
@@ -78,50 +83,59 @@ class GenerationService:
         run_id = uuid.uuid4().hex
         lineage_id = f"lin_{run_id[:24]}"
         created_at = now_iso()
-        self.repository.insert(
-            "runs",
-            {
-                "id": run_id,
-                "name": name.strip() or "Untitled run",
-                "status": RunStatus.DRAFT.value,
-                "source_file_name": filename,
-                "source_artifact_id": source.artifact_id,
-                "origin_type": RunOriginType.UPLOADED_IMAGE.value,
-                "lineage_id": lineage_id,
-                "parent_run_id": None,
-                "branch_source_artifact_id": None,
-                "branch_source_run_id_snapshot": None,
-                "branch_source_run_name_snapshot": None,
-                "branch_source_step_index": None,
-                "branch_source_frame_label": None,
-                "branched_at": None,
-                "prompt": prompt.strip(),
-                "initial_prompt": None,
-                "iteration_prompt": prompt.strip(),
-                "model": normalized.model,
-                "resolved_model": None,
-                "size": normalized.size,
-                "quality": normalized.quality,
-                "output_format": normalized.outputFormat,
-                "size_mode": normalized.sizeMode.value,
-                "width": normalized.width,
-                "height": normalized.height,
-                "output_compression": normalized.outputCompression,
-                "background": normalized.background,
-                "moderation": normalized.moderation,
-                "pricing_version": pricing.version,
-                "requested_iterations": iterations,
-                "completed_iterations": 0,
-                "created_at": created_at,
-                "started_at": None,
-                "completed_at": None,
-                "total_latency_ms": 0,
-                "estimated_cost_micro_usd": 0,
-                "estimated_budget_micro_usd": estimated_budget_micro_usd,
-                "stop_requested_at": None,
-                "stop_reason": None,
-                "stopped_at": None,
-            },
+        planned = phases or [
+            CreateRunPhaseRequest(name="Phase 1", prompt=prompt, requestedSteps=iterations)
+        ]
+        if not planned:
+            raise public_error("validation_error", "Add at least one phase to an image run.")
+        total_steps = sum(item.requestedSteps for item in planned)
+        if total_steps > 50:
+            raise public_error("operation_limit", "A run cannot exceed 50 provider operations.")
+        latest_prompt = planned[-1].prompt.strip()
+        run_values = {
+            "id": run_id,
+            "name": name.strip() or "Untitled run",
+            "status": RunStatus.DRAFT.value,
+            "source_file_name": filename,
+            "source_artifact_id": source.artifact_id,
+            "origin_type": RunOriginType.UPLOADED_IMAGE.value,
+            "lineage_id": lineage_id,
+            "parent_run_id": None,
+            "branch_source_artifact_id": None,
+            "branch_source_run_id_snapshot": None,
+            "branch_source_run_name_snapshot": None,
+            "branch_source_step_index": None,
+            "branch_source_frame_label": None,
+            "branched_at": None,
+            "prompt": latest_prompt,
+            "initial_prompt": None,
+            "iteration_prompt": latest_prompt,
+            "model": normalized.model,
+            "resolved_model": None,
+            "size": normalized.size,
+            "quality": normalized.quality,
+            "output_format": normalized.outputFormat,
+            "size_mode": normalized.sizeMode.value,
+            "width": normalized.width,
+            "height": normalized.height,
+            "output_compression": normalized.outputCompression,
+            "background": normalized.background,
+            "moderation": normalized.moderation,
+            "pricing_version": pricing.version,
+            "requested_iterations": total_steps,
+            "completed_iterations": 0,
+            "created_at": created_at,
+            "started_at": None,
+            "completed_at": None,
+            "total_latency_ms": 0,
+            "estimated_cost_micro_usd": 0,
+            "estimated_budget_micro_usd": estimated_budget_micro_usd,
+            "stop_requested_at": None,
+            "stop_reason": None,
+            "stopped_at": None,
+        }
+        self.repository.insert_run_with_phases(
+            run_values, phase_values(run_id, planned, 1, created_at)
         )
         self._insert_artifact(run_id, None, source, "source", filename)
         return self._require_run(run_id)
@@ -134,61 +148,81 @@ class GenerationService:
         iterations: int,
         settings: ImageGenerationSettings,
         estimated_budget_micro_usd: int | None = None,
+        phases: list[CreateRunPhaseRequest] | None = None,
+        initial_prompt_improvement_id: str | None = None,
     ) -> Run:
         if not 1 <= iterations <= 50:
             raise public_error("validation_error", "Choose between 1 and 50 iterations.")
         if not initial_prompt.strip():
             raise public_error("validation_error", "An initial image prompt is required.")
-        if iterations > 1 and not iteration_prompt.strip():
+        if phases is None and iterations > 1 and not iteration_prompt.strip():
             raise public_error("validation_error", "An iteration prompt is required.")
         normalized = normalize_settings(settings)
         pricing = self.pricing.resolve(normalized.model)
         run_id = uuid.uuid4().hex
         created_at = now_iso()
-        self.repository.insert(
-            "runs",
-            {
-                "id": run_id,
-                "name": name.strip() or "Untitled prompt run",
-                "status": RunStatus.DRAFT.value,
-                "source_file_name": None,
-                "source_artifact_id": None,
-                "origin_type": RunOriginType.TEXT_PROMPT.value,
-                "lineage_id": f"lin_{run_id[:24]}",
-                "parent_run_id": None,
-                "branch_source_artifact_id": None,
-                "branch_source_run_id_snapshot": None,
-                "branch_source_run_name_snapshot": None,
-                "branch_source_step_index": None,
-                "branch_source_frame_label": None,
-                "branched_at": None,
-                "prompt": iteration_prompt.strip(),
-                "initial_prompt": initial_prompt.strip(),
-                "iteration_prompt": iteration_prompt.strip(),
-                "model": normalized.model,
-                "resolved_model": None,
-                "size": normalized.size,
-                "quality": normalized.quality,
-                "output_format": normalized.outputFormat,
-                "size_mode": normalized.sizeMode.value,
-                "width": normalized.width,
-                "height": normalized.height,
-                "output_compression": normalized.outputCompression,
-                "background": normalized.background,
-                "moderation": normalized.moderation,
-                "pricing_version": pricing.version,
-                "requested_iterations": iterations,
-                "completed_iterations": 0,
-                "created_at": created_at,
-                "started_at": None,
-                "completed_at": None,
-                "total_latency_ms": 0,
-                "estimated_cost_micro_usd": 0,
-                "estimated_budget_micro_usd": estimated_budget_micro_usd,
-                "stop_requested_at": None,
-                "stop_reason": None,
-                "stopped_at": None,
-            },
+        planned = phases
+        if planned is None:
+            planned = (
+                [
+                    CreateRunPhaseRequest(
+                        name="Phase 1",
+                        prompt=iteration_prompt,
+                        requestedSteps=iterations - 1,
+                    )
+                ]
+                if iterations > 1
+                else []
+            )
+        edit_steps = sum(item.requestedSteps for item in planned)
+        if edit_steps > 49:
+            raise public_error("operation_limit", "Prompt-origin runs allow 49 evolution steps.")
+        latest_prompt = planned[-1].prompt.strip() if planned else iteration_prompt.strip()
+        run_values = {
+            "id": run_id,
+            "name": name.strip() or "Untitled prompt run",
+            "status": RunStatus.DRAFT.value,
+            "source_file_name": None,
+            "source_artifact_id": None,
+            "origin_type": RunOriginType.TEXT_PROMPT.value,
+            "lineage_id": f"lin_{run_id[:24]}",
+            "parent_run_id": None,
+            "branch_source_artifact_id": None,
+            "branch_source_run_id_snapshot": None,
+            "branch_source_run_name_snapshot": None,
+            "branch_source_step_index": None,
+            "branch_source_frame_label": None,
+            "branched_at": None,
+            "prompt": latest_prompt,
+            "initial_prompt": initial_prompt.strip(),
+            "iteration_prompt": latest_prompt,
+            "initial_prompt_improvement_id": initial_prompt_improvement_id,
+            "model": normalized.model,
+            "resolved_model": None,
+            "size": normalized.size,
+            "quality": normalized.quality,
+            "output_format": normalized.outputFormat,
+            "size_mode": normalized.sizeMode.value,
+            "width": normalized.width,
+            "height": normalized.height,
+            "output_compression": normalized.outputCompression,
+            "background": normalized.background,
+            "moderation": normalized.moderation,
+            "pricing_version": pricing.version,
+            "requested_iterations": 1 + edit_steps,
+            "completed_iterations": 0,
+            "created_at": created_at,
+            "started_at": None,
+            "completed_at": None,
+            "total_latency_ms": 0,
+            "estimated_cost_micro_usd": 0,
+            "estimated_budget_micro_usd": estimated_budget_micro_usd,
+            "stop_requested_at": None,
+            "stop_reason": None,
+            "stopped_at": None,
+        }
+        self.repository.insert_run_with_phases(
+            run_values, phase_values(run_id, planned, 2, created_at)
         )
         return self._require_run(run_id)
 
@@ -245,8 +279,24 @@ class GenerationService:
             ),
             None,
         )
+        unfinished = next(
+            (phase for phase in run.phases if phase.completedSteps < phase.requestedSteps), None
+        )
+        try:
+            self.repository.append_phase(
+                run.id,
+                "Continuation",
+                run.iterationPrompt,
+                additional_iterations,
+                budget=budget,
+            )
+        except ValueError as error:
+            raise public_error(
+                "operation_limit", "A run cannot exceed 50 provider operations."
+            ) from error
+        run = self._require_run(run_id)
         values = {
-            "requested_iterations": run.requestedIterations + additional_iterations,
+            "requested_iterations": run.requestedIterations,
             "completed_at": None,
             "estimated_budget_micro_usd": budget,
             "stop_requested_at": None,
@@ -266,6 +316,10 @@ class GenerationService:
                     "completed_at": None,
                 },
             )
+            if failed.phaseId:
+                self.repository.set_phase_status(failed.phaseId, PhaseStatus.ACTIVE)
+        elif unfinished:
+            self.repository.set_phase_status(unfinished.id, PhaseStatus.ACTIVE)
         self._transition_run(run, RunStatus.QUEUED, values)
         return self._require_run(run_id), api_key
 
@@ -392,6 +446,14 @@ class GenerationService:
             if step_index == 1 and run.originType is RunOriginType.TEXT_PROMPT
             else GenerationOperation.EDIT
         )
+        phase = None
+        if operation is GenerationOperation.EDIT:
+            phase = self.repository.phase_for_step(run.id, step_index)
+            if phase is None:
+                raise public_error("phase_missing", "The next edit step has no valid prompt phase.")
+            if phase.status is PhaseStatus.PLANNED:
+                self.repository.set_phase_status(phase.id, PhaseStatus.ACTIVE, started_at=now_iso())
+                phase = self.repository.phase(run.id, phase.id)
         if operation is GenerationOperation.EDIT and input_artifact is None:
             raise public_error("storage_failure", "The saved logical input is unavailable.")
         stored = self.repository.artifact_path(input_artifact.id) if input_artifact else None
@@ -400,7 +462,12 @@ class GenerationService:
         step_id = existing["id"] if existing is not None else uuid.uuid4().hex
         if existing is None:
             self._create_step(
-                run, step_id, step_index, input_artifact.id if input_artifact else None, operation
+                run,
+                step_id,
+                step_index,
+                input_artifact.id if input_artifact else None,
+                operation,
+                phase,
             )
         current = self._require_run(run.id)
         if current.stopRequestedAt or not self._budget_admits(current):
@@ -485,6 +552,8 @@ class GenerationService:
                     "resolved_model": result.resolved_model or current.resolvedModel,
                 },
             )
+            if step_row["phase_id"]:
+                self.repository.complete_phase_step(step_row["phase_id"])
         except Exception as error:
             failure = (
                 error
@@ -508,6 +577,8 @@ class GenerationService:
                     "completed_at": completed_at,
                 },
             )
+            if (step_row := self.repository.step_row(run.id, step_index)) and step_row["phase_id"]:
+                self.repository.set_phase_status(step_row["phase_id"], PhaseStatus.FAILED)
             current = self._require_run(run.id)
             self.repository.transition(
                 "runs",
@@ -614,6 +685,7 @@ class GenerationService:
         index: int,
         input_artifact_id: str | None,
         operation: GenerationOperation,
+        phase: RunPhase | None,
     ) -> None:
         self.repository.insert(
             "steps",
@@ -630,9 +702,13 @@ class GenerationService:
                 "size": run.size,
                 "quality": run.quality,
                 "output_format": run.outputFormat,
-                "prompt_snapshot": run.initialPrompt
-                if operation is GenerationOperation.GENERATE
-                else run.iterationPrompt,
+                "prompt_snapshot": (
+                    run.initialPrompt if operation is GenerationOperation.GENERATE else phase.prompt
+                ),
+                "phase_id": phase.id if phase else None,
+                "phase_step_index": index - phase.startStepIndex + 1 if phase else None,
+                "phase_name_snapshot": phase.name if phase else None,
+                "phase_ordinal_snapshot": phase.ordinal if phase else None,
                 "size_mode": run.settings.sizeMode.value,
                 "width": run.settings.width,
                 "height": run.settings.height,
@@ -693,6 +769,9 @@ class GenerationService:
                 "completed_at": stopped_at,
             },
         )
+        active = next((phase for phase in run.phases if phase.status is PhaseStatus.ACTIVE), None)
+        if active:
+            self.repository.set_phase_status(active.id, PhaseStatus.PAUSED)
 
     def _latest_successful_artifact(self, run: Run):
         output_ids = [

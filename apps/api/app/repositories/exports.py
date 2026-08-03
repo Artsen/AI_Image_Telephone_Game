@@ -44,6 +44,11 @@ def frame_contract(row: Row) -> ExportFrame:
         mediaType=row["media_type"],
         branchBoundaryBefore=bool(row["branch_boundary_before"]),
         branchBoundaryLabel=row["branch_boundary_label"],
+        phaseIdSnapshot=row["phase_id_snapshot"],
+        phaseNameSnapshot=row["phase_name_snapshot"],
+        phaseOrdinalSnapshot=row["phase_ordinal_snapshot"],
+        phaseStepIndex=row["phase_step_index"],
+        phaseBoundaryBefore=bool(row["phase_boundary_before"]),
         createdAt=row["created_at"],
     )
 

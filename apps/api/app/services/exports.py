@@ -41,8 +41,8 @@ from .frame_renderer import FrameRenderer, RenderOptions
 from .lineage import LineageService
 from .storage import StorageService
 
-SETTINGS_SCHEMA_VERSION = "image-telephone-export-settings-v1"
-SEQUENCE_PROJECTION_VERSION = "image-telephone-sequence-v1"
+SETTINGS_SCHEMA_VERSION = "image-telephone-export-settings-v2"
+SEQUENCE_PROJECTION_VERSION = "image-telephone-sequence-v2"
 ANIMATION_FORMATS = {
     ExportFormat.MP4,
     ExportFormat.GIF,
@@ -158,6 +158,11 @@ class ExportService:
                     "media_type": frame.mediaType,
                     "branch_boundary_before": int(boundary_label is not None),
                     "branch_boundary_label": boundary_label,
+                    "phase_id_snapshot": frame.phaseId,
+                    "phase_name_snapshot": frame.phaseName,
+                    "phase_ordinal_snapshot": frame.phaseOrdinal,
+                    "phase_step_index": frame.phaseStepIndex,
+                    "phase_boundary_before": int(frame.phaseBoundaryBefore),
                     "created_at": frame.createdAt,
                 }
             )
@@ -281,6 +286,7 @@ class ExportService:
                     request.includeBranchLabels,
                     request.includePromptCaptions,
                     request.promptCaptionMaxCharacters,
+                    request.includePhaseLabels,
                 ),
             )
             return target.read_bytes()
@@ -360,6 +366,7 @@ class ExportService:
                                 and item.settings.includePromptExcerpts
                             ),
                             item.settings.promptCaptionMaxCharacters,
+                            item.settings.includePhaseLabels,
                         ),
                     )
                     rendered.append(target)

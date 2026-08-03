@@ -4,7 +4,17 @@ import csv
 import io
 from datetime import UTC, datetime
 
-from app.domain.models import Run, RunTelemetry, TelemetryExport, UsageTelemetry, now_iso
+from app.domain.models import (
+    PromptAssistanceTotals,
+    PromptDisposition,
+    PromptUsageTelemetry,
+    Run,
+    RunTelemetry,
+    TelemetryExport,
+    UsageTelemetry,
+    now_iso,
+)
+from app.repositories.prompts import PromptImprovementRepository
 from app.services.pricing import format_micro_usd
 
 DISCLAIMER = (
@@ -14,6 +24,9 @@ DISCLAIMER = (
 
 
 class TelemetryService:
+    def __init__(self, prompts: PromptImprovementRepository | None = None) -> None:
+        self.prompts = prompts
+
     def build(self, run: Run) -> RunTelemetry:
         attempts = [attempt for step in run.steps for attempt in step.attempts]
         completed_steps = [step for step in run.steps if step.status.value == "completed"]
@@ -64,6 +77,15 @@ class TelemetryService:
             startedAt=run.startedAt,
             stoppedAt=run.stoppedAt,
             completedAt=run.completedAt,
+            phaseCount=len(run.phases),
+            currentPhase=next(
+                (phase for phase in run.phases if phase.status.value in {"active", "failed"}),
+                None,
+            ),
+            completedPhases=sum(phase.status.value == "completed" for phase in run.phases),
+            plannedPhases=sum(phase.status.value == "planned" for phase in run.phases),
+            phases=run.phases,
+            promptAssistance=self._prompt_assistance(run.id),
             steps=run.steps,
         )
 
@@ -88,6 +110,10 @@ class TelemetryService:
             "initialPrompt",
             "iterationPrompt",
             "promptSnapshot",
+            "phaseId",
+            "phaseOrdinal",
+            "phaseNameSnapshot",
+            "phaseStepIndex",
             "attemptStatus",
             "model",
             "size",
@@ -129,6 +155,10 @@ class TelemetryService:
                         "initialPrompt": run.initialPrompt,
                         "iterationPrompt": run.iterationPrompt,
                         "promptSnapshot": step.promptSnapshot,
+                        "phaseId": step.phaseId,
+                        "phaseOrdinal": step.phaseOrdinalSnapshot,
+                        "phaseNameSnapshot": step.phaseNameSnapshot,
+                        "phaseStepIndex": step.phaseStepIndex,
                         "attemptStatus": attempt.status.value,
                         "model": step.model,
                         "size": step.size,
@@ -156,6 +186,29 @@ class TelemetryService:
                     }
                 )
         return output.getvalue()
+
+    def _prompt_assistance(self, run_id: str) -> PromptAssistanceTotals:
+        items = self.prompts.list_for_run(run_id) if self.prompts else []
+        usage_fields = PromptUsageTelemetry.model_fields
+        usage = {
+            name: (
+                sum(value for item in items if (value := getattr(item.usage, name)) is not None)
+                if any(getattr(item.usage, name) is not None for item in items)
+                else None
+            )
+            for name in usage_fields
+        }
+        cost = sum(item.estimatedCostMicroUsd or 0 for item in items)
+        return PromptAssistanceTotals(
+            requestCount=len(items),
+            acceptedCount=sum(
+                item.disposition in {PromptDisposition.ACCEPTED, PromptDisposition.ACCEPTED_EDITED}
+                for item in items
+            ),
+            estimatedCostMicroUsd=cost,
+            estimatedCostUsd=format_micro_usd(cost) or "0.000000",
+            usage=PromptUsageTelemetry(**usage),
+        )
 
     @staticmethod
     def _usage(run: Run) -> UsageTelemetry:

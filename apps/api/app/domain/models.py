@@ -103,6 +103,40 @@ class GenerationOperation(StrEnum):
     EDIT = "edit"
 
 
+class PhaseStatus(StrEnum):
+    PLANNED = "planned"
+    ACTIVE = "active"
+    PAUSED = "paused"
+    FAILED = "failed"
+    COMPLETED = "completed"
+
+
+class PromptPurpose(StrEnum):
+    INITIAL_GENERATION = "initialGeneration"
+    ITERATION_EDIT = "iterationEdit"
+
+
+class PromptImprovementStyle(StrEnum):
+    FAITHFUL = "faithful"
+    CONCISE = "concise"
+    CONTROLLED = "controlled"
+    CREATIVE = "creative"
+
+
+class PromptImprovementStatus(StrEnum):
+    SUCCEEDED = "succeeded"
+    REFUSED = "refused"
+    FAILED = "failed"
+
+
+class PromptDisposition(StrEnum):
+    PENDING = "pending"
+    ACCEPTED = "accepted"
+    ACCEPTED_EDITED = "acceptedEdited"
+    REJECTED = "rejected"
+    UNUSED = "unused"
+
+
 class SizeMode(StrEnum):
     AUTO = "auto"
     PRESET = "preset"
@@ -146,6 +180,39 @@ class UsageTelemetry(Contract):
     totalTokens: int | None = None
 
 
+class PromptUsageTelemetry(Contract):
+    inputTokens: int | None = None
+    cachedInputTokens: int | None = None
+    imageInputTokens: int | None = None
+    outputTokens: int | None = None
+    reasoningTokens: int | None = None
+    totalTokens: int | None = None
+
+
+class RunPhase(Contract):
+    id: str
+    runId: str
+    ordinal: int
+    name: str
+    prompt: str
+    requestedSteps: int
+    startStepIndex: int
+    endStepIndex: int
+    completedSteps: int = 0
+    status: PhaseStatus = PhaseStatus.PLANNED
+    revision: int = 1
+    estimatedCostMicroUsd: int | None = None
+    estimatedCostUsd: str | None = None
+    observedCostMicroUsd: int = 0
+    observedCostUsd: str = "0.000000"
+    attempts: int = 0
+    retries: int = 0
+    generationLatencyMs: int = 0
+    createdAt: str
+    startedAt: str | None = None
+    completedAt: str | None = None
+
+
 class GenerationAttempt(Contract):
     id: str
     stepId: str
@@ -177,6 +244,10 @@ class Step(Contract):
     quality: str = "medium"
     outputFormat: str = "png"
     promptSnapshot: str
+    phaseId: str | None = None
+    phaseStepIndex: int | None = None
+    phaseNameSnapshot: str | None = None
+    phaseOrdinalSnapshot: int | None = None
     latencyMs: int | None = None
     retryCount: int = 0
     errorCode: str | None = None
@@ -233,6 +304,7 @@ class Run(Contract):
     stopReason: str | None = None
     stoppedAt: str | None = None
     sourceArtifact: Artifact | None = None
+    phases: list[RunPhase] = Field(default_factory=list)
     steps: list[Step] = Field(default_factory=list)
     artifacts: list[Artifact] = Field(default_factory=list)
 
@@ -271,6 +343,7 @@ class RuntimeConfiguration(Contract):
     mockGeneration: bool
     maxUploadBytes: int
     supportedMediaTypes: list[str]
+    promptAssistant: PromptAssistantCapabilities
 
 
 class Health(Contract):
@@ -318,11 +391,39 @@ class ContinueRunRequest(Contract):
     removeBudget: bool = False
 
 
+class CreateRunPhaseRequest(Contract):
+    name: str = Field(min_length=1, max_length=100)
+    prompt: str = Field(min_length=1, max_length=4000)
+    requestedSteps: int = Field(ge=1, le=50)
+    promptImprovementId: str | None = None
+
+
+class AppendRunPhaseRequest(CreateRunPhaseRequest):
+    estimatedBudgetMicroUsd: int | None = Field(default=None, ge=0)
+    removeBudget: bool = False
+    startImmediately: bool = False
+
+
+class UpdateRunPhaseRequest(Contract):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    prompt: str | None = Field(default=None, min_length=1, max_length=4000)
+    requestedSteps: int | None = Field(default=None, ge=1, le=50)
+    expectedRevision: int = Field(ge=1)
+    promptImprovementId: str | None = None
+
+
+class DeleteRunPhaseResponse(Contract):
+    phaseId: str
+    deleted: bool
+
+
 class CreatePromptRunRequest(Contract):
     name: str = ""
     initialPrompt: str = Field(min_length=1, max_length=4000)
     iterationPrompt: str = Field(default="", max_length=4000)
     iterations: int = Field(default=5, ge=1, le=50)
+    phases: list[CreateRunPhaseRequest] | None = None
+    initialPromptImprovementId: str | None = None
     settings: ImageGenerationSettings
     estimatedBudgetMicroUsd: int | None = Field(default=None, ge=0)
 
@@ -425,6 +526,14 @@ class RunTelemetry(Contract):
     startedAt: str | None
     stoppedAt: str | None
     completedAt: str | None
+    phaseCount: int = 0
+    currentPhase: RunPhase | None = None
+    completedPhases: int = 0
+    plannedPhases: int = 0
+    phases: list[RunPhase] = Field(default_factory=list)
+    promptAssistance: PromptAssistanceTotals = Field(
+        default_factory=lambda: PromptAssistanceTotals()
+    )
     steps: list[Step]
 
 
@@ -466,6 +575,11 @@ class FrameReference(Contract):
     mediaType: str
     branchBoundaryBefore: bool = False
     branchBoundaryLabel: str | None = None
+    phaseId: str | None = None
+    phaseName: str | None = None
+    phaseOrdinal: int | None = None
+    phaseStepIndex: int | None = None
+    phaseBoundaryBefore: bool = False
     url: str
     width: int
     height: int
@@ -479,10 +593,18 @@ class SequenceBoundary(Contract):
     sourceLabel: str
 
 
+class PhaseBoundary(Contract):
+    beforeFrameIndex: int
+    phaseId: str
+    phaseName: str
+    phaseOrdinal: int
+
+
 class SequenceProjection(Contract):
     scope: str
     frames: list[FrameReference]
     boundaries: list[SequenceBoundary] = Field(default_factory=list)
+    phaseBoundaries: list[PhaseBoundary] = Field(default_factory=list)
     complete: bool = True
     warnings: list[str] = Field(default_factory=list)
     originType: RunOriginType
@@ -593,6 +715,7 @@ class ExportBaseSettings(Contract):
     lastFrameHoldMs: int = Field(default=0, ge=0, le=30000)
     includeFrameLabels: bool = True
     includeBranchLabels: bool = True
+    includePhaseLabels: bool = False
     includePromptCaptions: bool = False
     promptCaptionMaxCharacters: int = Field(default=160, ge=20, le=500)
     outputName: str = Field(default="image-telephone-export", min_length=1, max_length=120)
@@ -665,6 +788,11 @@ class ExportFrame(Contract):
     mediaType: str
     branchBoundaryBefore: bool
     branchBoundaryLabel: str | None
+    phaseIdSnapshot: str | None = None
+    phaseNameSnapshot: str | None = None
+    phaseOrdinalSnapshot: int | None = None
+    phaseStepIndex: int | None = None
+    phaseBoundaryBefore: bool = False
     createdAt: str
 
 
@@ -768,6 +896,7 @@ class ExportPreviewRequest(Contract):
     backgroundColor: str = Field(default="#111111", pattern=r"^#[0-9A-Fa-f]{6}$")
     includeFrameLabels: bool = True
     includeBranchLabels: bool = True
+    includePhaseLabels: bool = False
     includePromptCaptions: bool = False
     promptCaptionMaxCharacters: int = Field(default=160, ge=20, le=500)
 
@@ -784,3 +913,86 @@ class DriftSeries(Contract):
     sequence: SequenceProjection
     points: list[DriftPoint]
     job: LocalAnalysisJob | None = None
+
+
+class PromptImprovementResult(Contract):
+    improvedPrompt: str = Field(min_length=1, max_length=4000)
+    summary: str = Field(min_length=1, max_length=500)
+    preservedIntent: list[str] = Field(default_factory=list, max_length=8)
+    assumptions: list[str] = Field(default_factory=list, max_length=8)
+    warnings: list[str] = Field(default_factory=list, max_length=8)
+
+
+class CreatePromptImprovementRequest(Contract):
+    purpose: PromptPurpose
+    style: PromptImprovementStyle = PromptImprovementStyle.FAITHFUL
+    originalPrompt: str = Field(min_length=1, max_length=4000)
+    runId: str | None = None
+    phaseId: str | None = None
+    contextArtifactId: str | None = None
+    includeImageContext: bool = False
+
+
+class AcceptPromptImprovementRequest(Contract):
+    targetType: Literal["initialPrompt", "plannedPhase", "newPhaseDraft"]
+    targetRunId: str | None = None
+    targetPhaseId: str | None = None
+    acceptedPrompt: str = Field(min_length=1, max_length=4000)
+
+
+class PromptImprovement(Contract):
+    id: str
+    runId: str | None = None
+    phaseId: str | None = None
+    purpose: PromptPurpose
+    style: PromptImprovementStyle
+    originalPrompt: str
+    improvedPrompt: str | None = None
+    acceptedPrompt: str | None = None
+    result: PromptImprovementResult | None = None
+    contextArtifactId: str | None = None
+    includedImageContext: bool = False
+    model: str
+    resolvedModel: str | None = None
+    templateVersion: str
+    providerRequestId: str | None = None
+    usage: PromptUsageTelemetry = Field(default_factory=PromptUsageTelemetry)
+    estimatedCostMicroUsd: int | None = None
+    estimatedCostUsd: str | None = None
+    pricingVersion: str
+    latencyMs: int | None = None
+    retryCount: int = 0
+    status: PromptImprovementStatus
+    disposition: PromptDisposition = PromptDisposition.PENDING
+    refusalMessage: str | None = None
+    errorCode: str | None = None
+    errorMessage: str | None = None
+    mock: bool = False
+    createdAt: str
+    acceptedAt: str | None = None
+    rejectedAt: str | None = None
+
+
+class PromptImprovementList(Contract):
+    items: list[PromptImprovement] = Field(default_factory=list)
+
+
+class PromptAssistanceTotals(Contract):
+    requestCount: int = 0
+    acceptedCount: int = 0
+    estimatedCostMicroUsd: int = 0
+    estimatedCostUsd: str = "0.000000"
+    usage: PromptUsageTelemetry = Field(default_factory=PromptUsageTelemetry)
+
+
+class PromptAssistantCapabilities(Contract):
+    available: bool
+    model: str
+    structuredOutputs: bool = True
+    imageContext: bool = True
+    defaultStyle: PromptImprovementStyle = PromptImprovementStyle.FAITHFUL
+    maximumPromptLength: int = 4000
+    maximumOutputLength: int = 4000
+    contextMaximumEdge: int
+    documentationVerifiedAt: str
+    mock: bool

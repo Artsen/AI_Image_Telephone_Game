@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from sqlite3 import Row
 from typing import Any
 
@@ -11,8 +12,10 @@ from app.domain.models import (
     GenerationOperation,
     ImageGenerationSettings,
     LineageRun,
+    PhaseStatus,
     Run,
     RunOriginType,
+    RunPhase,
     RunStatus,
     SizeMode,
     Step,
@@ -89,6 +92,10 @@ def step_contract(row: Row, attempts: list[GenerationAttempt] | None = None) -> 
         quality=row["quality"],
         outputFormat=row["output_format"],
         promptSnapshot=row["prompt_snapshot"],
+        phaseId=row["phase_id"],
+        phaseStepIndex=row["phase_step_index"],
+        phaseNameSnapshot=row["phase_name_snapshot"],
+        phaseOrdinalSnapshot=row["phase_ordinal_snapshot"],
         latencyMs=row["latency_ms"],
         retryCount=row["retry_count"],
         errorCode=row["error_code"],
@@ -114,6 +121,31 @@ def step_contract(row: Row, attempts: list[GenerationAttempt] | None = None) -> 
     )
 
 
+def phase_contract(row: Row, stats: Row | None = None) -> RunPhase:
+    observed = int(stats["observed_cost"] or 0) if stats else 0
+    return RunPhase(
+        id=row["id"],
+        runId=row["run_id"],
+        ordinal=row["ordinal"],
+        name=row["name"],
+        prompt=row["prompt"],
+        requestedSteps=row["requested_steps"],
+        startStepIndex=row["start_step_index"],
+        endStepIndex=row["end_step_index"],
+        completedSteps=row["completed_steps"],
+        status=PhaseStatus(row["status"]),
+        revision=row["revision"],
+        observedCostMicroUsd=observed,
+        observedCostUsd=format_micro_usd(observed) or "0.000000",
+        attempts=int(stats["attempts"] or 0) if stats else 0,
+        retries=int(stats["retries"] or 0) if stats else 0,
+        generationLatencyMs=int(stats["latency"] or 0) if stats else 0,
+        createdAt=row["created_at"],
+        startedAt=row["started_at"],
+        completedAt=row["completed_at"],
+    )
+
+
 class RunRepository:
     def __init__(self, database: Database) -> None:
         self.db = database
@@ -124,6 +156,21 @@ class RunRepository:
         self.db.execute(
             f"INSERT INTO {table} ({columns}) VALUES ({placeholders})", tuple(values.values())
         )
+
+    def insert_run_with_phases(self, values: dict[str, Any], phases: list[dict[str, Any]]) -> None:
+        with self.db.connect() as connection:
+            columns = ", ".join(values)
+            placeholders = ", ".join("?" for _ in values)
+            connection.execute(
+                f"INSERT INTO runs ({columns}) VALUES ({placeholders})", tuple(values.values())
+            )
+            for phase in phases:
+                phase_columns = ", ".join(phase)
+                phase_placeholders = ", ".join("?" for _ in phase)
+                connection.execute(
+                    f"INSERT INTO run_phases ({phase_columns}) VALUES ({phase_placeholders})",
+                    tuple(phase.values()),
+                )
 
     def update(self, table: str, identifier: str, values: dict[str, Any]) -> None:
         assignments = ", ".join(f"{key} = ?" for key in values)
@@ -172,6 +219,7 @@ class RunRepository:
             attempts_by_step.setdefault(attempt.stepId, []).append(attempt)
         steps = [step_contract(item, attempts_by_step.get(item["id"], [])) for item in step_rows]
         source = next((item for item in artifacts if item.id == row["source_artifact_id"]), None)
+        phases = self.phases(run_id)
         return Run(
             id=row["id"],
             name=row["name"],
@@ -222,8 +270,207 @@ class RunRepository:
             stopReason=row["stop_reason"],
             stoppedAt=row["stopped_at"],
             sourceArtifact=source,
+            phases=phases,
             steps=steps,
             artifacts=artifacts,
+        )
+
+    def phases(self, run_id: str) -> list[RunPhase]:
+        result: list[RunPhase] = []
+        for row in self.db.query_all(
+            "SELECT * FROM run_phases WHERE run_id = ? ORDER BY ordinal", (run_id,)
+        ):
+            stats = self.db.query_one(
+                """SELECT COALESCE(SUM(estimated_cost_micro_usd), 0) AS observed_cost,
+                (SELECT COUNT(*) FROM generation_attempts
+                 JOIN steps attempt_steps ON attempt_steps.id = generation_attempts.step_id
+                 WHERE attempt_steps.phase_id = ?) AS attempts,
+                COALESCE(SUM(steps.retry_count), 0) AS retries,
+                COALESCE(SUM(steps.latency_ms), 0) AS latency
+                FROM steps WHERE steps.phase_id = ?""",
+                (row["id"], row["id"]),
+            )
+            result.append(phase_contract(row, stats))
+        return result
+
+    def phase(self, run_id: str, phase_id: str) -> RunPhase | None:
+        return next((item for item in self.phases(run_id) if item.id == phase_id), None)
+
+    def phase_for_step(self, run_id: str, step_index: int) -> RunPhase | None:
+        row = self.db.query_one(
+            """SELECT * FROM run_phases WHERE run_id = ?
+            AND start_step_index <= ? AND end_step_index >= ? LIMIT 1""",
+            (run_id, step_index, step_index),
+        )
+        return phase_contract(row) if row else None
+
+    def append_phase(
+        self,
+        run_id: str,
+        name: str,
+        prompt: str,
+        requested_steps: int,
+        prompt_improvement_id: str | None = None,
+        budget: int | None = None,
+    ) -> RunPhase | None:
+        identifier = uuid.uuid4().hex
+        created_at = now_iso()
+        with self.db.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            run = connection.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+            if run is None:
+                return None
+            latest = connection.execute(
+                """SELECT COALESCE(MAX(ordinal), 0) AS ordinal,
+                MAX(end_step_index) AS end_index FROM run_phases WHERE run_id = ?""",
+                (run_id,),
+            ).fetchone()
+            offset = 1 if run["origin_type"] == "textPrompt" else 0
+            start = int(latest["end_index"] or offset) + 1
+            total = start + requested_steps - 1
+            if total > 50:
+                raise ValueError("operation_limit")
+            ordinal = int(latest["ordinal"]) + 1
+            connection.execute(
+                """INSERT INTO run_phases
+                (id, run_id, ordinal, name, prompt, requested_steps, start_step_index,
+                 end_step_index, completed_steps, status, revision, prompt_improvement_id,
+                 created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'planned', 1, ?, ?)""",
+                (
+                    identifier,
+                    run_id,
+                    ordinal,
+                    name,
+                    prompt,
+                    requested_steps,
+                    start,
+                    total,
+                    prompt_improvement_id,
+                    created_at,
+                ),
+            )
+            connection.execute(
+                """UPDATE runs SET requested_iterations = ?, iteration_prompt = ?, prompt = ?,
+                estimated_budget_micro_usd = COALESCE(?, estimated_budget_micro_usd)
+                WHERE id = ?""",
+                (total, prompt, prompt, budget, run_id),
+            )
+        result = self.phase(run_id, identifier)
+        assert result is not None
+        return result
+
+    def update_planned_phase(
+        self,
+        run_id: str,
+        phase_id: str,
+        expected_revision: int,
+        name: str | None,
+        prompt: str | None,
+        requested_steps: int | None,
+        prompt_improvement_id: str | None,
+    ) -> str:
+        with self.db.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            phase = connection.execute(
+                "SELECT * FROM run_phases WHERE id = ? AND run_id = ?", (phase_id, run_id)
+            ).fetchone()
+            if phase is None:
+                return "missing"
+            if phase["status"] != "planned":
+                return "immutable"
+            if phase["revision"] != expected_revision:
+                return "conflict"
+            steps = requested_steps or phase["requested_steps"]
+            delta = steps - phase["requested_steps"]
+            maximum = connection.execute(
+                "SELECT COALESCE(MAX(end_step_index), 0) FROM run_phases WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()[0]
+            if maximum + delta > 50:
+                return "limit"
+            connection.execute(
+                """UPDATE run_phases SET name = ?, prompt = ?, requested_steps = ?,
+                end_step_index = end_step_index + ?, revision = revision + 1,
+                prompt_improvement_id = COALESCE(?, prompt_improvement_id)
+                WHERE id = ? AND status = 'planned' AND revision = ?""",
+                (
+                    name or phase["name"],
+                    prompt or phase["prompt"],
+                    steps,
+                    delta,
+                    prompt_improvement_id,
+                    phase_id,
+                    expected_revision,
+                ),
+            )
+            if delta:
+                connection.execute(
+                    """UPDATE run_phases SET start_step_index = start_step_index + ?,
+                    end_step_index = end_step_index + ?, revision = revision + 1
+                    WHERE run_id = ? AND ordinal > ?""",
+                    (delta, delta, run_id, phase["ordinal"]),
+                )
+            latest_prompt = prompt or phase["prompt"]
+            connection.execute(
+                """UPDATE runs SET requested_iterations = requested_iterations + ?,
+                iteration_prompt = ?, prompt = ? WHERE id = ?""",
+                (delta, latest_prompt, latest_prompt, run_id),
+            )
+        return "updated"
+
+    def delete_planned_phase(self, run_id: str, phase_id: str) -> str:
+        with self.db.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            phase = connection.execute(
+                "SELECT * FROM run_phases WHERE id = ? AND run_id = ?", (phase_id, run_id)
+            ).fetchone()
+            if phase is None:
+                return "missing"
+            if phase["status"] != "planned":
+                return "immutable"
+            if connection.execute("SELECT 1 FROM steps WHERE phase_id = ?", (phase_id,)).fetchone():
+                return "immutable"
+            connection.execute("DELETE FROM run_phases WHERE id = ?", (phase_id,))
+            connection.execute(
+                """UPDATE run_phases SET ordinal = ordinal - 1,
+                start_step_index = start_step_index - ?, end_step_index = end_step_index - ?,
+                revision = revision + 1 WHERE run_id = ? AND ordinal > ?""",
+                (
+                    phase["requested_steps"],
+                    phase["requested_steps"],
+                    run_id,
+                    phase["ordinal"],
+                ),
+            )
+            connection.execute(
+                "UPDATE runs SET requested_iterations = requested_iterations - ? WHERE id = ?",
+                (phase["requested_steps"], run_id),
+            )
+        return "deleted"
+
+    def set_phase_status(self, phase_id: str, status: PhaseStatus, **values: Any) -> bool:
+        updates = {"status": status.value, "revision": self._phase_revision(phase_id) + 1, **values}
+        assignments = ", ".join(f"{key} = ?" for key in updates)
+        return (
+            self.db.execute_rowcount(
+                f"UPDATE run_phases SET {assignments} WHERE id = ?", (*updates.values(), phase_id)
+            )
+            == 1
+        )
+
+    def _phase_revision(self, phase_id: str) -> int:
+        row = self.db.query_one("SELECT revision FROM run_phases WHERE id = ?", (phase_id,))
+        return int(row["revision"]) if row else 0
+
+    def complete_phase_step(self, phase_id: str) -> None:
+        completed_at = now_iso()
+        self.db.execute(
+            """UPDATE run_phases SET completed_steps = completed_steps + 1,
+            status = CASE WHEN completed_steps + 1 >= requested_steps
+                THEN 'completed' ELSE 'active' END,
+            completed_at = CASE WHEN completed_steps + 1 >= requested_steps THEN ? ELSE NULL END,
+            revision = revision + 1 WHERE id = ?""",
+            (completed_at, phase_id),
         )
 
     def list(self) -> list[Run]:
@@ -333,7 +580,7 @@ class RunRepository:
         with self.db.connect() as connection:
             run = connection.execute("SELECT status FROM runs WHERE id = ?", (run_id,)).fetchone()
             step = connection.execute(
-                "SELECT id, status FROM steps WHERE run_id = ? AND step_index = ?",
+                "SELECT id, status, phase_id FROM steps WHERE run_id = ? AND step_index = ?",
                 (run_id, step_index),
             ).fetchone()
             if run is None or step is None:
@@ -359,6 +606,12 @@ class RunRepository:
                 WHERE id = ?""",
                 (run_id,),
             )
+            if step["phase_id"]:
+                connection.execute(
+                    """UPDATE run_phases SET status = 'active', completed_at = NULL,
+                    revision = revision + 1 WHERE id = ?""",
+                    (step["phase_id"],),
+                )
             return int(next_attempt)
 
     def delete(self, run_id: str) -> bool:
@@ -393,6 +646,13 @@ class RunRepository:
             error_message = 'Provider attempt was interrupted by an application restart.',
             completed_at = ? WHERE status IN ('running', 'retrying')""",
             (interrupted_at,),
+        )
+        self.db.execute(
+            """UPDATE run_phases SET status = CASE
+            WHEN status = 'active' THEN 'paused' ELSE status END,
+            revision = revision + CASE WHEN status = 'active' THEN 1 ELSE 0 END
+            WHERE status = 'active'""",
+            (),
         )
         self.db.execute(
             """UPDATE steps SET status = 'failed', error_code = 'interrupted',

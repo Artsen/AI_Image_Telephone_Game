@@ -6,6 +6,23 @@ export const runOriginSchema = z.enum([
   "branch",
 ]);
 export const generationOperationSchema = z.enum(["generate", "edit"]);
+export const phaseStatusSchema = z.enum([
+  "planned",
+  "active",
+  "paused",
+  "failed",
+  "completed",
+]);
+export const promptPurposeSchema = z.enum([
+  "initialGeneration",
+  "iterationEdit",
+]);
+export const promptImprovementStyleSchema = z.enum([
+  "faithful",
+  "concise",
+  "controlled",
+  "creative",
+]);
 export const exportFormatSchema = z.enum([
   "mp4",
   "gif",
@@ -79,6 +96,41 @@ export const usageSchema = z
     totalTokens: z.number().int().nullable(),
   })
   .strict();
+export const promptUsageSchema = z
+  .object({
+    inputTokens: z.number().int().nullable().default(null),
+    cachedInputTokens: z.number().int().nullable().default(null),
+    imageInputTokens: z.number().int().nullable().default(null),
+    outputTokens: z.number().int().nullable().default(null),
+    reasoningTokens: z.number().int().nullable().default(null),
+    totalTokens: z.number().int().nullable().default(null),
+  })
+  .strict();
+export const runPhaseSchema = z
+  .object({
+    id: z.string(),
+    runId: z.string(),
+    ordinal: z.number().int().positive(),
+    name: z.string(),
+    prompt: z.string(),
+    requestedSteps: z.number().int().positive(),
+    startStepIndex: z.number().int().positive(),
+    endStepIndex: z.number().int().positive(),
+    completedSteps: z.number().int().nonnegative().default(0),
+    status: phaseStatusSchema,
+    revision: z.number().int().positive().default(1),
+    estimatedCostMicroUsd: z.number().int().nullable().default(null),
+    estimatedCostUsd: z.string().nullable().default(null),
+    observedCostMicroUsd: z.number().int().default(0),
+    observedCostUsd: z.string().default("0.000000"),
+    attempts: z.number().int().default(0),
+    retries: z.number().int().default(0),
+    generationLatencyMs: z.number().int().default(0),
+    createdAt: z.iso.datetime(),
+    startedAt: z.iso.datetime().nullable(),
+    completedAt: z.iso.datetime().nullable(),
+  })
+  .strict();
 export const attemptSchema = z
   .object({
     id: z.string(),
@@ -112,6 +164,10 @@ export const stepSchema = z
     quality: z.string().default("medium"),
     outputFormat: z.string().default("png"),
     promptSnapshot: z.string(),
+    phaseId: z.string().nullable().default(null),
+    phaseStepIndex: z.number().int().nullable().default(null),
+    phaseNameSnapshot: z.string().nullable().default(null),
+    phaseOrdinalSnapshot: z.number().int().nullable().default(null),
     latencyMs: z.number().int().nullable(),
     retryCount: z.number().int(),
     errorCode: z.string().nullable(),
@@ -186,6 +242,7 @@ export const runSchema = z
     stopReason: z.string().nullable().default(null),
     stoppedAt: z.iso.datetime().nullable().default(null),
     sourceArtifact: artifactSchema.nullable(),
+    phases: z.array(runPhaseSchema).default([]),
     steps: z.array(stepSchema),
     artifacts: z.array(artifactSchema),
   })
@@ -232,6 +289,32 @@ export const configSchema = z
     mockGeneration: z.boolean(),
     maxUploadBytes: z.number().int(),
     supportedMediaTypes: z.array(z.string()),
+    promptAssistant: z
+      .object({
+        available: z.boolean(),
+        model: z.string(),
+        structuredOutputs: z.boolean(),
+        imageContext: z.boolean(),
+        defaultStyle: promptImprovementStyleSchema,
+        maximumPromptLength: z.number().int(),
+        maximumOutputLength: z.number().int(),
+        contextMaximumEdge: z.number().int(),
+        documentationVerifiedAt: z.string(),
+        mock: z.boolean(),
+      })
+      .strict()
+      .default({
+        available: false,
+        model: "gpt-5.6-luna",
+        structuredOutputs: true,
+        imageContext: true,
+        defaultStyle: "faithful",
+        maximumPromptLength: 4000,
+        maximumOutputLength: 4000,
+        contextMaximumEdge: 512,
+        documentationVerifiedAt: "2026-08-03",
+        mock: false,
+      }),
   })
   .strict();
 export const errorSchema = z
@@ -265,6 +348,11 @@ export const frameReferenceSchema = z
     mediaType: z.string().default("image/png"),
     branchBoundaryBefore: z.boolean().default(false),
     branchBoundaryLabel: z.string().nullable().default(null),
+    phaseId: z.string().nullable().default(null),
+    phaseName: z.string().nullable().default(null),
+    phaseOrdinal: z.number().int().nullable().default(null),
+    phaseStepIndex: z.number().int().nullable().default(null),
+    phaseBoundaryBefore: z.boolean().default(false),
     url: z.string(),
     width: z.number().int(),
     height: z.number().int(),
@@ -285,6 +373,18 @@ export const sequenceProjectionSchema = z
         })
         .strict(),
     ),
+    phaseBoundaries: z
+      .array(
+        z
+          .object({
+            beforeFrameIndex: z.number().int(),
+            phaseId: z.string(),
+            phaseName: z.string(),
+            phaseOrdinal: z.number().int(),
+          })
+          .strict(),
+      )
+      .default([]),
     complete: z.boolean(),
     warnings: z.array(z.string()),
     originType: runOriginSchema.default("uploadedImage"),
@@ -378,6 +478,7 @@ const exportBaseShape = {
   lastFrameHoldMs: z.number().int().min(0).max(30000).default(0),
   includeFrameLabels: z.boolean().default(true),
   includeBranchLabels: z.boolean().default(true),
+  includePhaseLabels: z.boolean().default(false),
   includePromptCaptions: z.boolean().default(false),
   promptCaptionMaxCharacters: z.number().int().min(20).max(500).default(160),
   outputName: z.string().min(1).max(120).default("image-telephone-export"),
@@ -457,6 +558,11 @@ export const exportFrameSchema = z
     mediaType: z.string(),
     branchBoundaryBefore: z.boolean(),
     branchBoundaryLabel: z.string().nullable(),
+    phaseIdSnapshot: z.string().nullable().default(null),
+    phaseNameSnapshot: z.string().nullable().default(null),
+    phaseOrdinalSnapshot: z.number().int().nullable().default(null),
+    phaseStepIndex: z.number().int().nullable().default(null),
+    phaseBoundaryBefore: z.boolean().default(false),
     createdAt: z.iso.datetime(),
   })
   .strict();
@@ -699,10 +805,97 @@ export const runTelemetrySchema = z
     startedAt: z.iso.datetime().nullable(),
     stoppedAt: z.iso.datetime().nullable(),
     completedAt: z.iso.datetime().nullable(),
+    phaseCount: z.number().int().default(0),
+    currentPhase: runPhaseSchema.nullable().default(null),
+    completedPhases: z.number().int().default(0),
+    plannedPhases: z.number().int().default(0),
+    phases: z.array(runPhaseSchema).default([]),
+    promptAssistance: z
+      .object({
+        requestCount: z.number().int(),
+        acceptedCount: z.number().int(),
+        estimatedCostMicroUsd: z.number().int(),
+        estimatedCostUsd: z.string(),
+        usage: promptUsageSchema,
+      })
+      .strict()
+      .default({
+        requestCount: 0,
+        acceptedCount: 0,
+        estimatedCostMicroUsd: 0,
+        estimatedCostUsd: "0.000000",
+        usage: {
+          inputTokens: null,
+          cachedInputTokens: null,
+          imageInputTokens: null,
+          outputTokens: null,
+          reasoningTokens: null,
+          totalTokens: null,
+        },
+      }),
     steps: z.array(stepSchema),
   })
   .strict();
+export const promptImprovementResultSchema = z
+  .object({
+    improvedPrompt: z.string(),
+    summary: z.string(),
+    preservedIntent: z.array(z.string()),
+    assumptions: z.array(z.string()),
+    warnings: z.array(z.string()),
+  })
+  .strict();
+export const promptImprovementSchema = z
+  .object({
+    id: z.string(),
+    runId: z.string().nullable(),
+    phaseId: z.string().nullable(),
+    purpose: promptPurposeSchema,
+    style: promptImprovementStyleSchema,
+    originalPrompt: z.string(),
+    improvedPrompt: z.string().nullable(),
+    acceptedPrompt: z.string().nullable(),
+    result: promptImprovementResultSchema.nullable(),
+    contextArtifactId: z.string().nullable(),
+    includedImageContext: z.boolean(),
+    model: z.string(),
+    resolvedModel: z.string().nullable(),
+    templateVersion: z.string(),
+    providerRequestId: z.string().nullable(),
+    usage: promptUsageSchema,
+    estimatedCostMicroUsd: z.number().int().nullable(),
+    estimatedCostUsd: z.string().nullable(),
+    pricingVersion: z.string(),
+    latencyMs: z.number().int().nullable(),
+    retryCount: z.number().int(),
+    status: z.enum(["succeeded", "refused", "failed"]),
+    disposition: z.enum([
+      "pending",
+      "accepted",
+      "acceptedEdited",
+      "rejected",
+      "unused",
+    ]),
+    refusalMessage: z.string().nullable(),
+    errorCode: z.string().nullable(),
+    errorMessage: z.string().nullable(),
+    mock: z.boolean(),
+    createdAt: z.iso.datetime(),
+    acceptedAt: z.iso.datetime().nullable(),
+    rejectedAt: z.iso.datetime().nullable(),
+  })
+  .strict();
+export const promptImprovementListSchema = z
+  .object({ items: z.array(promptImprovementSchema) })
+  .strict();
 export type Artifact = z.infer<typeof artifactSchema>;
+export type RunPhase = z.infer<typeof runPhaseSchema>;
+export type PhaseStatus = z.infer<typeof phaseStatusSchema>;
+export type PromptPurpose = z.infer<typeof promptPurposeSchema>;
+export type PromptImprovementStyle = z.infer<
+  typeof promptImprovementStyleSchema
+>;
+export type PromptImprovement = z.infer<typeof promptImprovementSchema>;
 export type RunOriginType = z.infer<typeof runOriginSchema>;
 export type GenerationOperation = z.infer<typeof generationOperationSchema>;
 export type ImageGenerationSettings = z.infer<typeof generationSettingsSchema>;

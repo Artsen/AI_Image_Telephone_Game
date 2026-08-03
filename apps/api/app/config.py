@@ -22,4 +22,9 @@ class Settings(BaseSettings):
     image_telephone_max_export_duration_seconds: int = 300
     image_telephone_export_font_path: Path | None = None
     image_telephone_ffmpeg_path: Path | None = None
+    image_telephone_prompt_model: str = "gpt-5.6-luna"
+    image_telephone_prompt_reasoning_effort: str = "low"
+    image_telephone_prompt_max_output_tokens: int = 1200
+    image_telephone_prompt_context_max_edge: int = 512
+    image_telephone_prompt_max_retries: int = 2
     max_upload_bytes: int = 20 * 1024 * 1024
