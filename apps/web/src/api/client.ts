@@ -9,6 +9,9 @@ import {
   exportDeleteSchema,
   mediaExportListSchema,
   mediaExportSchema,
+  promptImprovementListSchema,
+  promptImprovementSchema,
+  runPhaseSchema,
   lineageSchema,
   localJobSchema,
   runListSchema,
@@ -31,6 +34,10 @@ import {
   type ExportCapabilities,
   type ExportSettings,
   type MediaExport,
+  type PromptImprovement,
+  type PromptImprovementStyle,
+  type PromptPurpose,
+  type RunPhase,
 } from "@image-telephone/contracts";
 import { z } from "zod";
 
@@ -72,6 +79,13 @@ export const api = {
     iterations: number;
     settings: ImageGenerationSettings;
     estimatedBudgetMicroUsd?: number;
+    phases?: Array<{
+      name: string;
+      prompt: string;
+      requestedSteps: number;
+      promptImprovementId?: string;
+    }>;
+    initialPromptImprovementId?: string;
   }): Promise<Run> =>
     parse(
       await fetch("/api/runs/from-prompt", {
@@ -127,6 +141,80 @@ export const api = {
       }),
       runSchema,
     ),
+  appendPhase: async (
+    runId: string,
+    request: {
+      name: string;
+      prompt: string;
+      requestedSteps: number;
+      promptImprovementId?: string;
+      startImmediately?: boolean;
+    },
+    key: string,
+  ): Promise<RunPhase> =>
+    parse(
+      await fetch(`/api/runs/${runId}/phases`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(key ? { "X-OpenAI-API-Key": key } : {}),
+        },
+        body: JSON.stringify(request),
+      }),
+      runPhaseSchema,
+    ),
+  improvePrompt: async (
+    request: {
+      purpose: PromptPurpose;
+      style: PromptImprovementStyle;
+      originalPrompt: string;
+      runId?: string;
+      phaseId?: string;
+      contextArtifactId?: string;
+      includeImageContext?: boolean;
+    },
+    key: string,
+  ): Promise<PromptImprovement> =>
+    parse(
+      await fetch("/api/prompt-improvements", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(key ? { "X-OpenAI-API-Key": key } : {}),
+        },
+        body: JSON.stringify(request),
+      }),
+      promptImprovementSchema,
+    ),
+  acceptPrompt: async (
+    id: string,
+    acceptedPrompt: string,
+    target: {
+      targetType: "initialPrompt" | "plannedPhase" | "newPhaseDraft";
+      targetRunId?: string;
+      targetPhaseId?: string;
+    } = { targetType: "newPhaseDraft" },
+  ): Promise<PromptImprovement> =>
+    parse(
+      await fetch(`/api/prompt-improvements/${id}/accept`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...target, acceptedPrompt }),
+      }),
+      promptImprovementSchema,
+    ),
+  rejectPrompt: async (id: string): Promise<PromptImprovement> =>
+    parse(
+      await fetch(`/api/prompt-improvements/${id}/reject`, { method: "POST" }),
+      promptImprovementSchema,
+    ),
+  promptImprovements: async (runId: string): Promise<PromptImprovement[]> => {
+    const result = await parse(
+      await fetch(`/api/runs/${runId}/prompt-improvements`),
+      promptImprovementListSchema,
+    );
+    return result.items;
+  },
   stopRun: async (id: string) =>
     parse(
       await fetch(`/api/runs/${id}/stop`, { method: "POST" }),
@@ -251,6 +339,7 @@ export const api = {
     backgroundColor: string;
     includeFrameLabels: boolean;
     includeBranchLabels: boolean;
+    includePhaseLabels: boolean;
     includePromptCaptions: boolean;
     promptCaptionMaxCharacters: number;
   }): Promise<Blob> => {

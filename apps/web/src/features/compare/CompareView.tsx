@@ -429,6 +429,7 @@ function FrameSelect({
         {frames.map((frame, index) => (
           <option value={index} key={frame.artifactId}>
             {frame.runName} / {frame.label}
+            {frame.phaseName ? ` / ${frame.phaseName}` : ""}
           </option>
         ))}
       </select>
@@ -602,6 +603,7 @@ function DriftChart({ series }: { series: DriftSeries | null }) {
               <tr key={point.frame.artifactId}>
                 <th>
                   {point.frame.runName} / {point.frame.label}
+                  {point.frame.phaseName ? ` / ${point.frame.phaseName}` : ""}
                 </th>
                 <td>{point.previous?.metrics.driftIndex.toFixed(1) ?? "-"}</td>
                 <td>

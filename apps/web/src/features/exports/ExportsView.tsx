@@ -93,6 +93,7 @@ export function ExportsView({
   const [lastHold, setLastHold] = useState(1500);
   const [frameLabels, setFrameLabels] = useState(true);
   const [branchLabels, setBranchLabels] = useState(true);
+  const [phaseLabels, setPhaseLabels] = useState(true);
   const [promptCaptions, setPromptCaptions] = useState(false);
   const [outputName, setOutputName] = useState("image-telephone-export");
   const [mp4Quality, setMp4Quality] = useState<"high" | "balanced" | "small">(
@@ -213,6 +214,7 @@ export function ExportsView({
         backgroundColor: background,
         includeFrameLabels: frameLabels,
         includeBranchLabels: branchLabels,
+        includePhaseLabels: phaseLabels,
         includePromptCaptions: promptCaptions,
         promptCaptionMaxCharacters: 160,
       });
@@ -245,6 +247,7 @@ export function ExportsView({
         lastFrameHoldMs: lastHold,
         includeFrameLabels: frameLabels,
         includeBranchLabels: branchLabels,
+        includePhaseLabels: phaseLabels,
         includePromptCaptions: promptCaptions,
         promptCaptionMaxCharacters: 160,
         outputName,
@@ -616,6 +619,14 @@ export function ExportsView({
                 onChange={(event) => setBranchLabels(event.target.checked)}
               />{" "}
               Branch labels
+            </label>
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={phaseLabels}
+                onChange={(event) => setPhaseLabels(event.target.checked)}
+              />
+              Phase labels
             </label>
             <label>
               <input

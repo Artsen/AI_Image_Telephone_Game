@@ -25,6 +25,7 @@ import type {
 } from "@image-telephone/contracts";
 import { api } from "../../api/client";
 import { DeleteRunDialog } from "../../components/DeleteRunDialog";
+import { PromptImprover } from "../../components/PromptImprover";
 import {
   Button,
   EmptyState,
@@ -45,7 +46,7 @@ export function RunView({
   busy,
   error,
   onTemporaryKey,
-  onContinue,
+  onAddPhase,
   onStop,
   onRetry,
   onDelete,
@@ -60,11 +61,12 @@ export function RunView({
   busy: boolean;
   error: string | null;
   onTemporaryKey: (key: string) => void;
-  onContinue: (
-    additionalIterations: number,
+  onAddPhase: (
+    name: string,
+    prompt: string,
+    steps: number,
     key: string,
-    budget: number | null,
-    removeBudget: boolean,
+    promptImprovementId?: string,
   ) => Promise<void>;
   onStop: () => Promise<void>;
   onRetry: (stepIndex: number, key: string) => Promise<void>;
@@ -76,6 +78,9 @@ export function RunView({
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [additional, setAdditional] = useState(5);
+  const [phaseName, setPhaseName] = useState("Next phase");
+  const [phasePrompt, setPhasePrompt] = useState("");
+  const [phaseImprovementId, setPhaseImprovementId] = useState<string>();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [continuationEstimate, setContinuationEstimate] =
@@ -90,6 +95,10 @@ export function RunView({
     [run?.artifacts],
   );
   const newestArtifactId = (generated.at(-1) ?? run?.sourceArtifact)?.id;
+
+  useEffect(() => {
+    if (run && !phasePrompt) setPhasePrompt(run.iterationPrompt);
+  }, [phasePrompt, run]);
 
   useEffect(() => {
     if (newestArtifactId) setSelectedId(newestArtifactId);
@@ -313,6 +322,20 @@ export function RunView({
           eyebrow={`${run.requestedIterations + (run.sourceArtifact ? 1 : 0)} frames`}
           title="Telephone sequence"
         />
+        <div className="phase-timeline" aria-label="Prompt phase timeline">
+          {run.phases.map((phase) => (
+            <div className={`phase-summary ${phase.status}`} key={phase.id}>
+              <span>{phase.ordinal}</span>
+              <div>
+                <strong>{phase.name}</strong>
+                <small>
+                  {phase.completedSteps} / {phase.requestedSteps} steps
+                </small>
+              </div>
+              <StatusBadge status={phase.status} />
+            </div>
+          ))}
+        </div>
         <div className="sequence-grid">
           {run.sourceArtifact && (
             <ArtifactTile
@@ -326,10 +349,15 @@ export function RunView({
           {Array.from({ length: run.requestedIterations }, (_, index) => {
             const stepIndex = index + 1;
             const step = run.steps.find((item) => item.index === stepIndex);
+            const phase = run.phases.find(
+              (item) =>
+                stepIndex >= item.startStepIndex &&
+                stepIndex <= item.endStepIndex,
+            );
             const artifact = step?.outputArtifactId
               ? run.artifacts.find((item) => item.id === step.outputArtifactId)
               : undefined;
-            return artifact ? (
+            const tile = artifact ? (
               <ArtifactTile
                 key={stepIndex}
                 artifact={artifact}
@@ -358,6 +386,17 @@ export function RunView({
                 </div>
                 <strong>Step {stepIndex}</strong>
                 <small>{step?.errorMessage ?? step?.status ?? "queued"}</small>
+              </div>
+            );
+            return (
+              <div className="sequence-phase-group" key={stepIndex}>
+                {phase?.startStepIndex === stepIndex && (
+                  <div className="phase-boundary">
+                    <strong>{phase.name}</strong>
+                    <span>{phase.requestedSteps} steps</span>
+                  </div>
+                )}
+                {tile}
               </div>
             );
           })}
@@ -537,6 +576,36 @@ export function RunView({
             </div>
           )}
           <div className="continue-controls">
+            <Field label="Phase name">
+              <input
+                maxLength={100}
+                value={phaseName}
+                onChange={(event) => setPhaseName(event.target.value)}
+              />
+            </Field>
+            <Field label="Relative edit prompt">
+              <textarea
+                rows={5}
+                maxLength={4000}
+                value={phasePrompt}
+                onChange={(event) => setPhasePrompt(event.target.value)}
+              />
+            </Field>
+            <PromptImprover
+              value={phasePrompt}
+              purpose="iterationEdit"
+              apiKey={temporaryKey}
+              disabled={!config?.promptAssistant.available}
+              context={{
+                runId: run.id,
+                artifactId: newestArtifactId,
+                includeImage: Boolean(newestArtifactId),
+              }}
+              onAccept={(prompt, improvementId) => {
+                setPhasePrompt(prompt);
+                setPhaseImprovementId(improvementId);
+              }}
+            />
             <Field label="Additional steps">
               <input
                 aria-label="Additional steps"
@@ -593,13 +662,12 @@ export function RunView({
               icon={<RotateCcw size={17} />}
               disabled={!canContinue}
               onClick={() =>
-                void onContinue(
+                void onAddPhase(
+                  phaseName,
+                  phasePrompt,
                   additional,
                   temporaryKey,
-                  budgetMode === "update" && budgetValue
-                    ? Math.round(Number(budgetValue) * 1_000_000)
-                    : null,
-                  budgetMode === "remove",
+                  phaseImprovementId,
                 )
               }
             >

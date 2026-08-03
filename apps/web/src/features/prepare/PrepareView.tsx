@@ -7,6 +7,7 @@ import {
   Minus,
   Plus,
   Sparkles,
+  Trash2,
   Type,
   Upload,
 } from "lucide-react";
@@ -23,6 +24,7 @@ import type {
   RunOriginType,
 } from "@image-telephone/contracts";
 import { api } from "../../api/client";
+import { PromptImprover } from "../../components/PromptImprover";
 import {
   Button,
   Field,
@@ -50,6 +52,16 @@ export interface Draft {
   background: string;
   moderation: string;
   budget: string;
+  phases: DraftPhase[];
+  initialPromptImprovementId?: string;
+}
+
+export interface DraftPhase {
+  id: string;
+  name: string;
+  prompt: string;
+  requestedSteps: number;
+  promptImprovementId?: string;
 }
 
 export function PrepareView({
@@ -82,6 +94,22 @@ export function PrepareView({
     ? capability.outputFormats
     : (capability?.supportedFormats ?? []);
   const customError = validateCustom(draft, capability?.customSize);
+  const phaseSteps = draft.phases.reduce(
+    (total, phase) => total + phase.requestedSteps,
+    0,
+  );
+  const operationCount =
+    phaseSteps + (draft.originType === "textPrompt" ? 1 : 0);
+
+  const updatePhases = (phases: DraftPhase[]) =>
+    setDraft((value) => ({
+      ...value,
+      phases,
+      iterationPrompt: phases.at(-1)?.prompt ?? "",
+      iterations:
+        phases.reduce((total, phase) => total + phase.requestedSteps, 0) +
+        (value.originType === "textPrompt" ? 1 : 0),
+    }));
 
   useEffect(() => {
     if (!draft.file) {
@@ -105,7 +133,7 @@ export function PrepareView({
               ? `${draft.width}x${draft.height}`
               : draft.size,
           quality: draft.quality,
-          iterations: draft.iterations,
+          iterations: operationCount,
           originType: draft.originType,
         })
         .then(setEstimate)
@@ -116,7 +144,7 @@ export function PrepareView({
   }, [
     customError,
     draft.height,
-    draft.iterations,
+    operationCount,
     draft.model,
     draft.originType,
     draft.quality,
@@ -131,7 +159,11 @@ export function PrepareView({
       : !!draft.file;
   const canStart =
     sourceReady &&
-    (draft.iterations === 1 || !!draft.iterationPrompt.trim()) &&
+    draft.phases.every(
+      (phase) => !!phase.name.trim() && !!phase.prompt.trim(),
+    ) &&
+    phaseSteps > 0 &&
+    operationCount <= 50 &&
     !!draft.model &&
     !customError &&
     !running &&
@@ -214,6 +246,19 @@ export function PrepareView({
                   }))
                 }
               />
+              <PromptImprover
+                value={draft.initialPrompt}
+                purpose="initialGeneration"
+                apiKey={draft.key}
+                disabled={!config?.promptAssistant.available}
+                onAccept={(prompt, improvementId) =>
+                  setDraft((value) => ({
+                    ...value,
+                    initialPrompt: prompt,
+                    initialPromptImprovementId: improvementId,
+                  }))
+                }
+              />
             </Field>
           ) : (
             <>
@@ -284,68 +329,191 @@ export function PrepareView({
               }
             />
           </Field>
-          <Field
-            label="Iteration prompt"
-            hint={`${draft.iterationPrompt.length}/4000`}
-          >
-            <textarea
-              rows={6}
-              maxLength={4000}
-              value={draft.iterationPrompt}
-              onChange={(event) =>
-                setDraft((value) => ({
-                  ...value,
-                  iterationPrompt: event.target.value,
-                }))
-              }
-            />
-          </Field>
-          <Field label="Iterations" hint="Choose 1 to 50 sequential results.">
-            <div className="stepper">
-              <button
-                type="button"
-                aria-label="Decrease iterations"
-                disabled={draft.iterations <= 1}
+          <div className="phase-planner">
+            <div className="phase-planner-heading">
+              <div>
+                <strong>Prompt phases</strong>
+                <span>{operationCount} of 50 provider operations</span>
+              </div>
+              <Button
+                variant="secondary"
+                icon={<Plus size={16} />}
+                disabled={operationCount >= 50}
                 onClick={() =>
-                  setDraft((value) => ({
-                    ...value,
-                    iterations: Math.max(1, value.iterations - 1),
-                  }))
+                  updatePhases([
+                    ...draft.phases,
+                    {
+                      id: crypto.randomUUID(),
+                      name: `Phase ${draft.phases.length + 1}`,
+                      prompt: "",
+                      requestedSteps: 1,
+                    },
+                  ])
                 }
               >
-                <Minus size={17} />
-              </button>
-              <input
-                aria-label="Iterations"
-                type="number"
-                min={1}
-                max={50}
-                value={draft.iterations}
-                onChange={(event) =>
-                  setDraft((value) => ({
-                    ...value,
-                    iterations: Math.min(
-                      50,
-                      Math.max(1, Number(event.target.value) || 1),
-                    ),
-                  }))
-                }
-              />
-              <button
-                type="button"
-                aria-label="Increase iterations"
-                disabled={draft.iterations >= 50}
-                onClick={() =>
-                  setDraft((value) => ({
-                    ...value,
-                    iterations: Math.min(50, value.iterations + 1),
-                  }))
-                }
-              >
-                <Plus size={17} />
-              </button>
+                Add phase
+              </Button>
             </div>
-          </Field>
+            {draft.phases.map((phase, index) => (
+              <div className="phase-editor" key={phase.id}>
+                <div className="phase-editor-title">
+                  <strong>Phase {index + 1}</strong>
+                  {draft.phases.length > 1 && (
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={`Delete ${phase.name}`}
+                      onClick={() =>
+                        updatePhases(
+                          draft.phases.filter((item) => item.id !== phase.id),
+                        )
+                      }
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  )}
+                </div>
+                <Field label="Phase name">
+                  <input
+                    maxLength={100}
+                    value={phase.name}
+                    onChange={(event) =>
+                      updatePhases(
+                        draft.phases.map((item) =>
+                          item.id === phase.id
+                            ? { ...item, name: event.target.value }
+                            : item,
+                        ),
+                      )
+                    }
+                  />
+                </Field>
+                <Field
+                  label="Relative edit prompt"
+                  hint={`${phase.prompt.length}/4000`}
+                >
+                  <textarea
+                    rows={5}
+                    maxLength={4000}
+                    value={phase.prompt}
+                    onChange={(event) =>
+                      updatePhases(
+                        draft.phases.map((item) =>
+                          item.id === phase.id
+                            ? { ...item, prompt: event.target.value }
+                            : item,
+                        ),
+                      )
+                    }
+                  />
+                </Field>
+                <PromptImprover
+                  value={phase.prompt}
+                  purpose="iterationEdit"
+                  apiKey={draft.key}
+                  disabled={!config?.promptAssistant.available}
+                  onAccept={(prompt, improvementId) =>
+                    updatePhases(
+                      draft.phases.map((item) =>
+                        item.id === phase.id
+                          ? {
+                              ...item,
+                              prompt,
+                              promptImprovementId: improvementId,
+                            }
+                          : item,
+                      ),
+                    )
+                  }
+                />
+                <Field label="Steps">
+                  <div className="stepper">
+                    <button
+                      type="button"
+                      aria-label={
+                        index === 0
+                          ? "Decrease iterations"
+                          : `Decrease ${phase.name} steps`
+                      }
+                      disabled={phase.requestedSteps <= 1}
+                      onClick={() =>
+                        updatePhases(
+                          draft.phases.map((item) =>
+                            item.id === phase.id
+                              ? {
+                                  ...item,
+                                  requestedSteps: Math.max(
+                                    1,
+                                    item.requestedSteps - 1,
+                                  ),
+                                }
+                              : item,
+                          ),
+                        )
+                      }
+                    >
+                      <Minus size={17} />
+                    </button>
+                    <input
+                      aria-label={
+                        index === 0 ? "Iterations" : `${phase.name} steps`
+                      }
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={phase.requestedSteps}
+                      onChange={(event) =>
+                        updatePhases(
+                          draft.phases.map((item) =>
+                            item.id === phase.id
+                              ? {
+                                  ...item,
+                                  requestedSteps: Math.min(
+                                    50,
+                                    Math.max(
+                                      1,
+                                      Number(event.target.value) || 1,
+                                    ),
+                                  ),
+                                }
+                              : item,
+                          ),
+                        )
+                      }
+                    />
+                    <button
+                      type="button"
+                      aria-label={
+                        index === 0
+                          ? "Increase iterations"
+                          : `Increase ${phase.name} steps`
+                      }
+                      disabled={operationCount >= 50}
+                      onClick={() =>
+                        updatePhases(
+                          draft.phases.map((item) =>
+                            item.id === phase.id
+                              ? {
+                                  ...item,
+                                  requestedSteps: item.requestedSteps + 1,
+                                }
+                              : item,
+                          ),
+                        )
+                      }
+                    >
+                      <Plus size={17} />
+                    </button>
+                  </div>
+                </Field>
+              </div>
+            ))}
+            {operationCount > 50 && (
+              <Notice tone="error">
+                Reduce the plan to at most 50 provider operations.
+              </Notice>
+            )}
+          </div>
 
           <details className="settings-disclosure">
             <summary>Advanced settings</summary>
@@ -620,7 +788,7 @@ export function PrepareView({
             icon={<Sparkles size={18} />}
             className="start-button"
           >
-            {running ? "Starting run..." : `Start ${draft.iterations}-step run`}
+            {running ? "Starting run..." : `Start ${operationCount}-step run`}
           </Button>
         </Panel>
       </div>
