@@ -49,6 +49,10 @@ def frame_contract(row: Row) -> ExportFrame:
         phaseOrdinalSnapshot=row["phase_ordinal_snapshot"],
         phaseStepIndex=row["phase_step_index"],
         phaseBoundaryBefore=bool(row["phase_boundary_before"]),
+        candidateBatchIdSnapshot=row["candidate_batch_id_snapshot"],
+        candidateIdSnapshot=row["candidate_id_snapshot"],
+        candidateOrdinalSnapshot=row["candidate_ordinal_snapshot"],
+        candidateCountSnapshot=row["candidate_count_snapshot"],
         createdAt=row["created_at"],
     )
 

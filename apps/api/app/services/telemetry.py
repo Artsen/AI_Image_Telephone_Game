@@ -29,6 +29,8 @@ class TelemetryService:
 
     def build(self, run: Run) -> RunTelemetry:
         attempts = [attempt for step in run.steps for attempt in step.attempts]
+        candidates = [candidate for batch in run.candidateBatches for candidate in batch.candidates]
+        candidate_attempts = [attempt for item in candidates for attempt in item.attempts]
         completed_steps = [step for step in run.steps if step.status.value == "completed"]
         failed_steps = [step for step in run.steps if step.status.value == "failed"]
         average = (
@@ -87,6 +89,26 @@ class TelemetryService:
             phases=run.phases,
             promptAssistance=self._prompt_assistance(run.id),
             steps=run.steps,
+            candidateBatchCount=len(run.candidateBatches),
+            activeCandidateBatch=next(
+                (
+                    batch
+                    for batch in run.candidateBatches
+                    if batch.status.value in {"queued", "running", "awaitingSelection"}
+                ),
+                None,
+            ),
+            candidateProviderRequests=len(candidate_attempts),
+            candidateTotalCostMicroUsd=sum(
+                candidate.estimatedCostMicroUsd or 0 for candidate in candidates
+            ),
+            candidateTotalCostUsd=format_micro_usd(
+                sum(candidate.estimatedCostMicroUsd or 0 for candidate in candidates)
+            )
+            or "0.000000",
+            candidateRetryTotal=sum(candidate.retryCount for candidate in candidates),
+            candidateBranchCount=sum(candidate.branchCount for candidate in candidates),
+            candidateBatches=run.candidateBatches,
         )
 
     def export(self, run: Run) -> TelemetryExport:
@@ -100,6 +122,7 @@ class TelemetryService:
     def csv(self, run: Run) -> str:
         output = io.StringIO(newline="")
         fields = [
+            "rowType",
             "runId",
             "runName",
             "iteration",
@@ -138,6 +161,11 @@ class TelemetryService:
             "errorMessage",
             "startedAt",
             "completedAt",
+            "candidateBatchId",
+            "candidateId",
+            "candidateOrdinal",
+            "candidateStatus",
+            "candidateSelected",
         ]
         writer = csv.DictWriter(output, fieldnames=fields, lineterminator="\n")
         writer.writeheader()
@@ -145,6 +173,7 @@ class TelemetryService:
             for attempt in step.attempts:
                 writer.writerow(
                     {
+                        "rowType": "stepAttempt",
                         "runId": run.id,
                         "runName": run.name,
                         "iteration": step.index,
@@ -185,6 +214,59 @@ class TelemetryService:
                         "completedAt": attempt.completedAt,
                     }
                 )
+        for batch in run.candidateBatches:
+            for candidate in batch.candidates:
+                for attempt in candidate.attempts:
+                    writer.writerow(
+                        {
+                            "rowType": "candidateAttempt",
+                            "runId": run.id,
+                            "runName": run.name,
+                            "iteration": batch.targetStepIndex,
+                            "attempt": attempt.attemptNumber,
+                            "stepStatus": batch.status.value,
+                            "originType": run.originType.value,
+                            "operation": batch.operation.value,
+                            "initialPrompt": run.initialPrompt,
+                            "iterationPrompt": run.iterationPrompt,
+                            "promptSnapshot": batch.promptSnapshot,
+                            "phaseId": batch.phaseId,
+                            "phaseOrdinal": batch.phaseOrdinalSnapshot,
+                            "phaseNameSnapshot": batch.phaseNameSnapshot,
+                            "phaseStepIndex": batch.phaseStepIndex,
+                            "attemptStatus": attempt.status.value,
+                            "model": batch.model,
+                            "size": batch.settings.size,
+                            "quality": batch.settings.quality,
+                            "outputFormat": batch.settings.outputFormat,
+                            "sizeMode": batch.settings.sizeMode.value,
+                            "width": batch.settings.width,
+                            "height": batch.settings.height,
+                            "outputCompression": batch.settings.outputCompression,
+                            "background": batch.settings.background,
+                            "moderation": batch.settings.moderation,
+                            "latencyMs": attempt.latencyMs,
+                            "retryDelayMs": attempt.retryDelayMs,
+                            "requestId": attempt.providerRequestId,
+                            "inputTextTokens": candidate.usage.inputTextTokens,
+                            "inputImageTokens": candidate.usage.inputImageTokens,
+                            "outputImageTokens": candidate.usage.outputImageTokens,
+                            "estimatedStepCostUsd": candidate.estimatedCostUsd,
+                            "costBasis": (
+                                candidate.costBasis.value if candidate.costBasis else None
+                            ),
+                            "pricingVersion": candidate.pricingVersion,
+                            "errorCode": attempt.errorCode,
+                            "errorMessage": attempt.errorMessage,
+                            "startedAt": attempt.startedAt,
+                            "completedAt": attempt.completedAt,
+                            "candidateBatchId": batch.id,
+                            "candidateId": candidate.id,
+                            "candidateOrdinal": candidate.ordinal,
+                            "candidateStatus": candidate.status.value,
+                            "candidateSelected": batch.selectedCandidateId == candidate.id,
+                        }
+                    )
         return output.getvalue()
 
     def _prompt_assistance(self, run_id: str) -> PromptAssistanceTotals:
