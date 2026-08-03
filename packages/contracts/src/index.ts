@@ -6,6 +6,20 @@ export const runOriginSchema = z.enum([
   "branch",
 ]);
 export const generationOperationSchema = z.enum(["generate", "edit"]);
+export const exportFormatSchema = z.enum([
+  "mp4",
+  "gif",
+  "animatedWebp",
+  "contactSheet",
+  "sequenceZip",
+]);
+export const exportScopeSchema = z.enum(["run", "lineagePath"]);
+export const fitModeSchema = z.enum(["contain", "cover", "stretch"]);
+export const resolutionModeSchema = z.enum([
+  "sourceMaximum",
+  "preset",
+  "custom",
+]);
 export const generationSettingsSchema = z
   .object({
     model: z.string().default("gpt-image-2"),
@@ -245,6 +259,12 @@ export const frameReferenceSchema = z
     stepIndex: z.number().int().nullable(),
     label: z.string(),
     kind: z.string(),
+    operation: generationOperationSchema.nullable().default(null),
+    promptSnapshot: z.string().nullable().default(null),
+    originType: runOriginSchema.default("uploadedImage"),
+    mediaType: z.string().default("image/png"),
+    branchBoundaryBefore: z.boolean().default(false),
+    branchBoundaryLabel: z.string().nullable().default(null),
     url: z.string(),
     width: z.number().int(),
     height: z.number().int(),
@@ -322,16 +342,218 @@ export const comparisonSchema = z
 export const localJobSchema = z
   .object({
     id: z.string(),
-    runId: z.string(),
-    kind: z.string(),
+    runId: z.string().nullable().default(null),
+    lineageId: z.string().nullable().default(null),
+    exportId: z.string().nullable().default(null),
+    kind: z.enum(["driftAnalysis", "mediaExport"]),
     status: z.enum(["queued", "running", "completed", "failed", "canceled"]),
     totalItems: z.number().int(),
     completedItems: z.number().int(),
+    progressPercent: z.number().int().min(0).max(100).default(0),
+    stage: z.string().default("queued"),
+    message: z.string().nullable().default(null),
+    errorCode: z.string().nullable().default(null),
     errorMessage: z.string().nullable(),
     cancelRequestedAt: z.iso.datetime().nullable(),
     createdAt: z.iso.datetime(),
     startedAt: z.iso.datetime().nullable(),
     completedAt: z.iso.datetime().nullable(),
+  })
+  .strict();
+
+const exportBaseShape = {
+  sequenceScope: exportScopeSchema.default("run"),
+  startFrameIndex: z.number().int().min(0).max(50).default(0),
+  endFrameIndex: z.number().int().min(0).max(50).nullable().default(null),
+  resolutionMode: resolutionModeSchema.default("preset"),
+  width: z.number().int().min(64).max(3840).nullable().default(1280),
+  height: z.number().int().min(64).max(3840).nullable().default(720),
+  fitMode: fitModeSchema.default("contain"),
+  backgroundColor: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/)
+    .default("#111111"),
+  frameDurationMs: z.number().int().min(100).max(10000).default(500),
+  firstFrameHoldMs: z.number().int().min(0).max(30000).default(0),
+  lastFrameHoldMs: z.number().int().min(0).max(30000).default(0),
+  includeFrameLabels: z.boolean().default(true),
+  includeBranchLabels: z.boolean().default(true),
+  includePromptCaptions: z.boolean().default(false),
+  promptCaptionMaxCharacters: z.number().int().min(20).max(500).default(160),
+  outputName: z.string().min(1).max(120).default("image-telephone-export"),
+};
+export const mp4ExportSettingsSchema = z
+  .object({
+    ...exportBaseShape,
+    format: z.literal("mp4"),
+    qualityPreset: z.enum(["high", "balanced", "small"]).default("balanced"),
+  })
+  .strict();
+export const gifExportSettingsSchema = z
+  .object({
+    ...exportBaseShape,
+    format: z.literal("gif"),
+    loopCount: z.number().int().min(0).max(100).default(0),
+    dithering: z.boolean().default(true),
+    optimizeColors: z.boolean().default(true),
+  })
+  .strict();
+export const animatedWebpExportSettingsSchema = z
+  .object({
+    ...exportBaseShape,
+    format: z.literal("animatedWebp"),
+    loopCount: z.number().int().min(0).max(100).default(0),
+    quality: z.number().int().min(0).max(100).default(80),
+    lossless: z.boolean().default(false),
+    effort: z.enum(["fast", "balanced", "best"]).default("balanced"),
+  })
+  .strict();
+export const contactSheetExportSettingsSchema = z
+  .object({
+    ...exportBaseShape,
+    format: z.literal("contactSheet"),
+    outputFormat: z.enum(["png", "jpeg"]).default("png"),
+    columns: z.number().int().min(2).max(8).default(4),
+    cellWidth: z.number().int().min(96).max(1024).default(320),
+    padding: z.number().int().min(0).max(64).default(16),
+    header: z.boolean().default(true),
+    includePromptExcerpts: z.boolean().default(false),
+  })
+  .strict();
+export const sequenceZipExportSettingsSchema = z
+  .object({
+    ...exportBaseShape,
+    format: z.literal("sequenceZip"),
+    frameMode: z.enum(["original", "rendered"]).default("original"),
+    includeJsonManifest: z.boolean().default(true),
+    includeCsvManifest: z.boolean().default(true),
+    includeTelemetrySummary: z.boolean().default(false),
+    includeContactSheet: z.boolean().default(false),
+  })
+  .strict();
+export const exportSettingsSchema = z.discriminatedUnion("format", [
+  mp4ExportSettingsSchema,
+  gifExportSettingsSchema,
+  animatedWebpExportSettingsSchema,
+  contactSheetExportSettingsSchema,
+  sequenceZipExportSettingsSchema,
+]);
+export const exportFrameSchema = z
+  .object({
+    exportId: z.string(),
+    ordinal: z.number().int(),
+    artifactId: z.string().nullable(),
+    artifactIdSnapshot: z.string(),
+    runIdSnapshot: z.string(),
+    runNameSnapshot: z.string(),
+    lineageId: z.string(),
+    stepIndex: z.number().int().nullable(),
+    label: z.string(),
+    kind: z.string(),
+    operation: generationOperationSchema.nullable(),
+    promptSnapshot: z.string().nullable(),
+    width: z.number().int(),
+    height: z.number().int(),
+    mediaType: z.string(),
+    branchBoundaryBefore: z.boolean(),
+    branchBoundaryLabel: z.string().nullable(),
+    createdAt: z.iso.datetime(),
+  })
+  .strict();
+export const exportArtifactSchema = z
+  .object({
+    id: z.string(),
+    exportId: z.string(),
+    fileName: z.string(),
+    mediaType: z.string(),
+    sizeBytes: z.number().int(),
+    width: z.number().int().nullable(),
+    height: z.number().int().nullable(),
+    durationMs: z.number().int().nullable(),
+    frameCount: z.number().int(),
+    codec: z.string().nullable(),
+    createdAt: z.iso.datetime(),
+    downloadUrl: z.string(),
+    previewUrl: z.string().nullable(),
+  })
+  .strict();
+export const mediaExportSchema = z
+  .object({
+    id: z.string(),
+    sourceRunId: z.string().nullable(),
+    lineageId: z.string(),
+    sourceRunNameSnapshot: z.string(),
+    sourceLineageNameSnapshot: z.string().nullable(),
+    scope: exportScopeSchema,
+    format: exportFormatSchema,
+    status: z.enum(["queued", "running", "completed", "failed", "canceled"]),
+    settings: exportSettingsSchema,
+    settingsSchemaVersion: z.string(),
+    sequenceProjectionVersion: z.string(),
+    frameCount: z.number().int(),
+    durationMs: z.number().int().nullable(),
+    width: z.number().int().nullable(),
+    height: z.number().int().nullable(),
+    codec: z.string().nullable(),
+    renderTimeMs: z.number().int().nullable().default(null),
+    encodeTimeMs: z.number().int().nullable().default(null),
+    errorCode: z.string().nullable(),
+    errorMessage: z.string().nullable(),
+    createdAt: z.iso.datetime(),
+    startedAt: z.iso.datetime().nullable(),
+    completedAt: z.iso.datetime().nullable(),
+    frames: z.array(exportFrameSchema),
+    artifact: exportArtifactSchema.nullable(),
+    job: localJobSchema.nullable(),
+    retryAvailable: z.boolean(),
+  })
+  .strict();
+export const mediaExportListSchema = z.array(mediaExportSchema);
+export const exportCapabilitiesSchema = z
+  .object({
+    supportedFormats: z.array(exportFormatSchema),
+    formats: z.array(
+      z
+        .object({
+          format: exportFormatSchema,
+          available: z.boolean(),
+          reason: z.string().nullable(),
+          maxFrames: z.number().int(),
+          maxPixelCount: z.number().int(),
+          maxDurationMs: z.number().int().nullable(),
+        })
+        .strict(),
+    ),
+    mp4Available: z.boolean(),
+    gifAvailable: z.boolean(),
+    animatedWebpAvailable: z.boolean(),
+    contactSheetAvailable: z.boolean(),
+    sequenceZipAvailable: z.boolean(),
+    ffmpegVersion: z.string().nullable(),
+    h264Encoder: z.string().nullable(),
+    ffprobeAvailable: z.boolean(),
+    pillowAnimatedWebpSupport: z.boolean(),
+    presets: z.record(z.string(), z.array(z.number().int()).length(2)),
+    defaults: z
+      .object({
+        width: z.number().int(),
+        height: z.number().int(),
+        fitMode: fitModeSchema,
+        backgroundColor: z.string(),
+        frameDurationMs: z.number().int(),
+      })
+      .strict(),
+    warnings: z.array(z.string()),
+    capabilityVersion: z.string(),
+    documentationVerifiedAt: z.string(),
+  })
+  .strict();
+export const exportDeleteSchema = z
+  .object({
+    exportId: z.string(),
+    deleted: z.literal(true),
+    deletedFiles: z.number().int(),
+    cleanupPending: z.boolean(),
   })
   .strict();
 export const driftSeriesSchema = z
@@ -496,3 +718,7 @@ export type RunStatusDetails = z.infer<typeof runStatusSchema>;
 export type DeleteRunResult = z.infer<typeof deleteRunSchema>;
 export type CostEstimate = z.infer<typeof costEstimateSchema>;
 export type RunTelemetry = z.infer<typeof runTelemetrySchema>;
+export type ExportFormat = z.infer<typeof exportFormatSchema>;
+export type ExportSettings = z.infer<typeof exportSettingsSchema>;
+export type MediaExport = z.infer<typeof mediaExportSchema>;
+export type ExportCapabilities = z.infer<typeof exportCapabilitiesSchema>;

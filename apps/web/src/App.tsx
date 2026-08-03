@@ -7,6 +7,7 @@ import { HistoryView } from "./features/history/HistoryView";
 import { PrepareView, type Draft } from "./features/prepare/PrepareView";
 import { CompareView } from "./features/compare/CompareView";
 import { RunView } from "./features/run/RunView";
+import { ExportsView } from "./features/exports/ExportsView";
 
 const defaultPrompt =
   "Recreate this image faithfully. Preserve the composition, subjects, colors, lighting, texture, typography, and spatial relationships without adding new elements.";
@@ -43,6 +44,7 @@ export default function App() {
   const [config, setConfig] = useState<RuntimeConfig | null>(null);
   const [runs, setRuns] = useState<Run[]>([]);
   const [run, setRun] = useState<Run | null>(null);
+  const [exportRunId, setExportRunId] = useState<string | null>(null);
   const [draft, setDraft] = useState(initialDraft);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -67,7 +69,7 @@ export default function App() {
         const restored = nextRuns.find((item) => item.id === id);
         if (restored) {
           setRun(restored);
-          setView("workspace");
+          setView((current) => (current === "new" ? "workspace" : current));
         }
       })
       .catch((caught) => setError(message(caught)));
@@ -266,6 +268,12 @@ export default function App() {
     setError(null);
   };
 
+  const openExports = (selected: Run | null = run) => {
+    if (selected) setExportRunId(selected.id);
+    setView("exports");
+    setError(null);
+  };
+
   const startBranch = async (created: Run) => {
     setBusy(true);
     setError(null);
@@ -309,6 +317,7 @@ export default function App() {
           error={error}
           onOpen={open}
           onDelete={deleteRun}
+          onExport={(selected) => openExports(selected)}
         />
       ) : view === "compare" ? (
         <CompareView
@@ -316,6 +325,13 @@ export default function App() {
           runs={runs}
           onSelectRun={openCompare}
           onBranch={(created) => void startBranch(created)}
+          onExport={() => openExports(run)}
+        />
+      ) : view === "exports" ? (
+        <ExportsView
+          runs={runs}
+          initialRunId={exportRunId ?? run?.id ?? null}
+          onOpenRun={open}
         />
       ) : (
         <RunView
@@ -332,6 +348,7 @@ export default function App() {
           onNew={() => navigate("new")}
           onHistory={() => navigate("history")}
           onCompare={() => openCompare()}
+          onExport={() => openExports(run)}
         />
       )}
     </AppShell>

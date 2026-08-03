@@ -232,7 +232,8 @@ class LineageService:
     def _run_frames(run: Run) -> list[FrameReference]:
         frames: list[FrameReference] = []
         if run.sourceArtifact:
-            frames.append(LineageService._frame(run, run.sourceArtifact, None, "Source"))
+            source_label = "Branch source" if run.originType is RunOriginType.BRANCH else "Source"
+            frames.append(LineageService._frame(run, run.sourceArtifact, None, source_label))
         by_id = {artifact.id: artifact for artifact in run.artifacts}
         for step in run.steps:
             if step.status is StepStatus.COMPLETED and step.outputArtifactId in by_id:
@@ -245,6 +246,7 @@ class LineageService:
 
     @staticmethod
     def _frame(run: Run, artifact, step_index: int | None, label: str) -> FrameReference:
+        step = next((item for item in run.steps if item.index == step_index), None)
         return FrameReference(
             artifactId=artifact.id,
             runId=run.id,
@@ -253,6 +255,10 @@ class LineageService:
             stepIndex=step_index,
             label=label,
             kind=artifact.kind,
+            operation=step.operation if step else None,
+            promptSnapshot=step.promptSnapshot if step else None,
+            originType=run.originType,
+            mediaType=artifact.mediaType,
             url=artifact.url,
             width=artifact.width,
             height=artifact.height,

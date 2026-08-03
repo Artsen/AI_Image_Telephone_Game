@@ -88,7 +88,13 @@ class AnalysisJobService:
 
     def _execute(self, job_id: str, run_id: str) -> None:
         try:
-            self.repository.update_job(job_id, status="running", started_at=now_iso())
+            self.repository.update_job(
+                job_id,
+                status="running",
+                stage="analyzing",
+                message="Comparing sequence frames.",
+                started_at=now_iso(),
+            )
             sequence = self.lineage.sequence(run_id, "lineagePath")
             source = sequence.frames[0] if sequence.frames else None
             pairs = []
@@ -104,11 +110,27 @@ class AnalysisJobService:
                     self.repository.update_job(job_id, status="canceled", completed_at=now_iso())
                     return
                 self.comparisons.compare(*pair)
-                self.repository.update_job(job_id, completed_items=completed)
-            self.repository.update_job(job_id, status="completed", completed_at=now_iso())
+                progress = round((completed / len(pairs)) * 100) if pairs else 100
+                self.repository.update_job(
+                    job_id, completed_items=completed, progress_percent=progress
+                )
+            self.repository.update_job(
+                job_id,
+                status="completed",
+                stage="completed",
+                message="Drift analysis completed.",
+                progress_percent=100,
+                completed_at=now_iso(),
+            )
         except Exception as error:
             self.repository.update_job(
-                job_id, status="failed", completed_at=now_iso(), error_message=str(error)[:500]
+                job_id,
+                status="failed",
+                stage="failed",
+                message="Drift analysis failed.",
+                error_code="analysis_failed",
+                completed_at=now_iso(),
+                error_message=str(error)[:500],
             )
         finally:
             with self._lock:

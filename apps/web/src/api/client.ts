@@ -5,6 +5,10 @@ import {
   deleteRunSchema,
   errorSchema,
   driftSeriesSchema,
+  exportCapabilitiesSchema,
+  exportDeleteSchema,
+  mediaExportListSchema,
+  mediaExportSchema,
   lineageSchema,
   localJobSchema,
   runListSchema,
@@ -24,6 +28,9 @@ import {
   type LocalJob,
   type SequenceProjection,
   type ImageGenerationSettings,
+  type ExportCapabilities,
+  type ExportSettings,
+  type MediaExport,
 } from "@image-telephone/contracts";
 import { z } from "zod";
 
@@ -197,4 +204,70 @@ export const api = {
       await fetch(`/api/local-jobs/${jobId}/cancel`, { method: "POST" }),
       localJobSchema,
     ),
+  exportCapabilities: async (): Promise<ExportCapabilities> =>
+    parse(await fetch("/api/export-capabilities"), exportCapabilitiesSchema),
+  exports: async (runId?: string): Promise<MediaExport[]> =>
+    parse(
+      await fetch(runId ? `/api/runs/${runId}/exports` : "/api/exports"),
+      mediaExportListSchema,
+    ),
+  export: async (exportId: string): Promise<MediaExport> =>
+    parse(await fetch(`/api/exports/${exportId}`), mediaExportSchema),
+  createExport: async (
+    runId: string,
+    settings: ExportSettings,
+  ): Promise<MediaExport> =>
+    parse(
+      await fetch(`/api/runs/${runId}/exports`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(settings),
+      }),
+      mediaExportSchema,
+    ),
+  cancelExport: async (exportId: string): Promise<MediaExport> =>
+    parse(
+      await fetch(`/api/exports/${exportId}/cancel`, { method: "POST" }),
+      mediaExportSchema,
+    ),
+  retryExport: async (exportId: string): Promise<MediaExport> =>
+    parse(
+      await fetch(`/api/exports/${exportId}/retry`, { method: "POST" }),
+      mediaExportSchema,
+    ),
+  deleteExport: async (exportId: string) =>
+    parse(
+      await fetch(`/api/exports/${exportId}`, { method: "DELETE" }),
+      exportDeleteSchema,
+    ),
+  exportPreview: async (request: {
+    runId: string;
+    sequenceScope: "run" | "lineagePath";
+    frameOrdinal: number;
+    resolutionMode: "sourceMaximum" | "preset" | "custom";
+    width: number;
+    height: number;
+    fitMode: "contain" | "cover" | "stretch";
+    backgroundColor: string;
+    includeFrameLabels: boolean;
+    includeBranchLabels: boolean;
+    includePromptCaptions: boolean;
+    promptCaptionMaxCharacters: number;
+  }): Promise<Blob> => {
+    const response = await fetch("/api/exports/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    });
+    if (!response.ok) {
+      const payload: unknown = await response.json();
+      const error = errorSchema.safeParse(payload);
+      throw new Error(
+        error.success
+          ? error.data.error.message
+          : `Request failed with status ${response.status}`,
+      );
+    }
+    return response.blob();
+  },
 };

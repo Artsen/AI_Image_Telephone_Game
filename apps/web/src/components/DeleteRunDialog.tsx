@@ -40,6 +40,10 @@ export function DeleteRunDialog({
           {run.steps.length === 1 ? "" : "s"} and {fileCount} managed file
           {fileCount === 1 ? "" : "s"}. This cannot be undone.
         </p>
+        <p className="delete-lineage-warning">
+          Completed exports will remain available. Active exports must finish or
+          be canceled before this run can be deleted.
+        </p>
         {descendantCount > 0 && (
           <p className="delete-lineage-warning">
             {descendantCount} descendant run{descendantCount === 1 ? "" : "s"}{" "}

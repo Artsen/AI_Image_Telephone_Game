@@ -35,6 +35,14 @@ All public JSON uses camelCase and UTC ISO 8601 timestamps. Frontend responses a
 | `GET`    | `/api/runs/{id}/telemetry.csv`                  | Escaped one-row-per-attempt download                   |
 | `DELETE` | `/api/runs/{id}`                                | Delete metadata and managed files                      |
 | `GET`    | `/api/artifacts/{id}/content`, `/download`      | Controlled artifact access                             |
+| `GET`    | `/api/export-capabilities`                      | Safe local encoder capabilities and limits             |
+| `POST`   | `/api/runs/{id}/exports`                        | Snapshot and queue a local media export                |
+| `GET`    | `/api/exports`, `/api/runs/{id}/exports`        | Export history globally or for one live source run     |
+| `GET`    | `/api/exports/{id}`                             | Export, artifact, frame snapshot, and generic job      |
+| `GET`    | `/api/exports/{id}/content`, `/download`        | Inline preview or attachment download                  |
+| `POST`   | `/api/exports/{id}/cancel`, `/retry`            | Persist cancellation or retry the saved snapshot       |
+| `DELETE` | `/api/exports/{id}`                             | Transactionally delete export metadata and output      |
+| `POST`   | `/api/exports/preview`                          | Render one bounded frame without persistence           |
 
 `POST /api/runs` accepts `image`, `name`, `prompt`, `model`, `iterations` (1-50), `size`, `quality`, `outputFormat`, and optional `estimatedBudgetMicroUsd`. Start, continue, and retry accept an optional `X-OpenAI-API-Key`; it is never returned or persisted. Artifact paths, prior outputs, and attempt numbers are always resolved server-side.
 
@@ -54,4 +62,11 @@ Every run has a stable `lineageId`. A branch snapshots `parentRunId`, the origin
 
 `POST /api/comparisons` accepts `artifactAId` and `artifactBId`. Results are cached by canonical artifact pair, `metricVersion`, and `normalizationVersion`. `cached` reports whether the request reused an existing row. Comparison and drift endpoints never invoke the image provider and never change generation usage or cost telemetry.
 
-Local job statuses are `queued`, `running`, `completed`, `failed`, and `canceled`. Restart recovery marks queued/running local jobs failed as interrupted; starting analysis again resumes safely by skipping cached pairs.
+Local jobs use kinds `driftAnalysis` and `mediaExport` and expose total/completed items,
+progress percent, stage, message, safe error code/message, cancellation, and timestamps. Restart
+recovery marks queued/running work failed as interrupted. Drift can reuse cached pairs; export
+retry reuses the immutable `export_frames` snapshot.
+
+Export settings are a discriminated union on `format`: `mp4`, `gif`, `animatedWebp`,
+`contactSheet`, or `sequenceZip`. Shared fields define sequence scope/range, resolution, fit,
+background, timing, overlays, and output name; each format accepts only its bounded options.

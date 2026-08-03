@@ -26,10 +26,17 @@ from app.domain.models import (
     DriftSeries,
     ErrorDetail,
     ErrorResponse,
+    ExportCapabilities,
+    ExportDeleteResponse,
+    ExportPreviewRequest,
+    ExportSettings,
     Health,
     ImageGenerationSettings,
     Lineage,
     LocalAnalysisJob,
+    LocalJob,
+    LocalJobKind,
+    MediaExport,
     Readiness,
     ReadinessCheck,
     Run,
@@ -45,11 +52,15 @@ from app.domain.models import (
 )
 from app.repositories.analysis import AnalysisRepository
 from app.repositories.database import Database, DatabaseError
+from app.repositories.exports import ExportRepository
 from app.repositories.runs import RunRepository
 from app.services.analysis_jobs import AnalysisJobService
 from app.services.capabilities import MODELS
 from app.services.comparison import ComparisonService
 from app.services.errors import AppError, public_error
+from app.services.exports import ExportService
+from app.services.ffmpeg import ExportCapabilityService
+from app.services.frame_renderer import FrameRenderer
 from app.services.generation import GenerationService
 from app.services.jobs import RunJobRunner
 from app.services.lineage import LineageService
@@ -58,7 +69,7 @@ from app.services.pricing import PricingService
 from app.services.storage import MEDIA_TYPES, StorageService
 from app.services.telemetry import TelemetryService
 
-VERSION = "2.2.0-alpha.1"
+VERSION = "2.3.0-alpha.1"
 
 
 def create_app(
@@ -72,6 +83,7 @@ def create_app(
     database = Database(data_root / "image-telephone.sqlite3")
     repository = RunRepository(database)
     analysis_repository = AnalysisRepository(database)
+    export_repository = ExportRepository(database)
     provider = adapter or (
         MockImageAdapter(
             runtime.image_telephone_mock_delay_ms,
@@ -88,18 +100,35 @@ def create_app(
     )
     repository.recover_interrupted()
     repository.recover_local_jobs()
+    interrupted_exports = export_repository.recover_interrupted()
     job_runner = (
         runner_factory(service.execute) if runner_factory else RunJobRunner(service.execute)
     )
     lineage = LineageService(repository, storage, pricing)
     comparisons = ComparisonService(repository, analysis_repository, storage)
     analysis_jobs = AnalysisJobService(analysis_repository, lineage, comparisons)
+    export_capabilities = ExportCapabilityService(runtime.image_telephone_ffmpeg_path)
+    export_service = ExportService(
+        export_repository,
+        repository,
+        lineage,
+        storage,
+        export_capabilities,
+        FrameRenderer(storage, runtime.image_telephone_export_font_path),
+        runtime.image_telephone_export_workers,
+        runtime.image_telephone_max_export_bytes,
+        runtime.image_telephone_max_export_duration_seconds,
+    )
+    for export_id in interrupted_exports:
+        storage.cleanup_export_temporary(export_id)
+    storage.cleanup_abandoned_exports()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         yield
         job_runner.shutdown()  # type: ignore[attr-defined]
         analysis_jobs.shutdown()
+        export_service.shutdown()
 
     app = FastAPI(title="Image Telephone API", version=VERSION, lifespan=lifespan)
     app.add_middleware(
@@ -122,6 +151,8 @@ def create_app(
     app.state.lineage_service = lineage
     app.state.comparison_service = comparisons
     app.state.analysis_job_service = analysis_jobs
+    app.state.export_service = export_service
+    app.state.export_capabilities = export_capabilities
 
     @app.exception_handler(AppError)
     async def app_error_handler(request: Request, error: AppError) -> JSONResponse:
@@ -236,6 +267,15 @@ def create_app(
                 "lineage.sequence",
                 "comparison.local",
                 "drift.analysis",
+                "sequence.export",
+                "media.export.mp4",
+                "media.export.gif",
+                "media.export.webp",
+                "media.export.contactSheet",
+                "media.export.zip",
+                "export.progress",
+                "export.cancel",
+                "export.download",
             ],
             apiVersion="v1",
             healthEndpoint="/health",
@@ -253,6 +293,10 @@ def create_app(
             maxUploadBytes=runtime.max_upload_bytes,
             supportedMediaTypes=list(MEDIA_TYPES),
         )
+
+    @app.get("/api/export-capabilities", response_model=ExportCapabilities)
+    def get_export_capabilities() -> ExportCapabilities:
+        return export_capabilities.public()
 
     @app.get("/api/runs", response_model=list[Run])
     def list_runs() -> list[Run]:
@@ -423,12 +467,17 @@ def create_app(
         get_run(run_id)
         return analysis_jobs.series(run_id)
 
-    @app.get("/api/local-jobs/{job_id}", response_model=LocalAnalysisJob)
-    def get_local_job(job_id: str) -> LocalAnalysisJob:
+    @app.get("/api/local-jobs/{job_id}", response_model=LocalJob)
+    def get_local_job(job_id: str) -> LocalJob:
         return analysis_jobs.get(job_id)
 
-    @app.post("/api/local-jobs/{job_id}/cancel", response_model=LocalAnalysisJob)
-    def cancel_local_job(job_id: str) -> LocalAnalysisJob:
+    @app.post("/api/local-jobs/{job_id}/cancel", response_model=LocalJob)
+    def cancel_local_job(job_id: str) -> LocalJob:
+        job = analysis_jobs.get(job_id)
+        if job.kind is LocalJobKind.MEDIA_EXPORT and job.exportId:
+            canceled = export_service.cancel(job.exportId)
+            assert canceled.job is not None
+            return canceled.job
         return analysis_jobs.cancel(job_id)
 
     @app.post("/api/runs/{run_id}/stop", response_model=StopRunResponse)
@@ -492,6 +541,61 @@ def create_app(
     @app.get("/api/artifacts/{artifact_id}/download")
     def artifact_download(artifact_id: str) -> FileResponse:
         return artifact_response(artifact_id, True)
+
+    @app.post("/api/runs/{run_id}/exports", response_model=MediaExport, status_code=202)
+    def create_export(run_id: str, settings: ExportSettings) -> MediaExport:
+        return export_service.create(run_id, settings)
+
+    @app.get("/api/exports", response_model=list[MediaExport])
+    def list_exports() -> list[MediaExport]:
+        return export_service.list()
+
+    @app.get("/api/runs/{run_id}/exports", response_model=list[MediaExport])
+    def list_run_exports(run_id: str) -> list[MediaExport]:
+        get_run(run_id)
+        return export_service.list(run_id)
+
+    @app.get("/api/exports/{export_id}", response_model=MediaExport)
+    def get_export(export_id: str) -> MediaExport:
+        return export_service.get(export_id)
+
+    def export_file(export_id: str, download: bool) -> FileResponse:
+        item = export_service.get(export_id)
+        if item.status.value != "completed" or not item.artifact:
+            raise public_error("export_incomplete", "The export is not ready for download.")
+        relative = export_repository.output_storage_path(export_id)
+        if not relative:
+            raise public_error("not_found", "The completed export file was not found.")
+        return FileResponse(
+            storage.resolve(relative),
+            media_type=item.artifact.mediaType,
+            filename=item.artifact.fileName if download else None,
+            content_disposition_type="attachment" if download else "inline",
+        )
+
+    @app.get("/api/exports/{export_id}/content")
+    def export_content(export_id: str) -> FileResponse:
+        return export_file(export_id, False)
+
+    @app.get("/api/exports/{export_id}/download")
+    def export_download(export_id: str) -> FileResponse:
+        return export_file(export_id, True)
+
+    @app.post("/api/exports/{export_id}/cancel", response_model=MediaExport)
+    def cancel_export(export_id: str) -> MediaExport:
+        return export_service.cancel(export_id)
+
+    @app.post("/api/exports/{export_id}/retry", response_model=MediaExport, status_code=202)
+    def retry_export(export_id: str) -> MediaExport:
+        return export_service.retry(export_id)
+
+    @app.delete("/api/exports/{export_id}", response_model=ExportDeleteResponse)
+    def delete_export(export_id: str) -> ExportDeleteResponse:
+        return export_service.delete(export_id)
+
+    @app.post("/api/exports/preview")
+    def preview_export(request: ExportPreviewRequest) -> Response:
+        return Response(export_service.preview(request), media_type="image/png")
 
     return app
 
