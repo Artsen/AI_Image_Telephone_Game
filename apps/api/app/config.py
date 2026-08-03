@@ -17,4 +17,9 @@ class Settings(BaseSettings):
     image_telephone_api_port: int = 8000
     image_telephone_web_host: str = "127.0.0.1"
     image_telephone_web_port: int = 5173
+    image_telephone_export_workers: int = 1
+    image_telephone_max_export_bytes: int = 512 * 1024 * 1024
+    image_telephone_max_export_duration_seconds: int = 300
+    image_telephone_export_font_path: Path | None = None
+    image_telephone_ffmpeg_path: Path | None = None
     max_upload_bytes: int = 20 * 1024 * 1024

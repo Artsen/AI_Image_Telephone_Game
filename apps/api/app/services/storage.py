@@ -29,7 +29,14 @@ class StorageService:
     def __init__(self, root: Path, max_upload_bytes: int = 20 * 1024 * 1024) -> None:
         self.root = root.resolve()
         self.max_upload_bytes = max_upload_bytes
-        for directory in ("sources", "generated", "temporary"):
+        for directory in (
+            "sources",
+            "generated",
+            "exports",
+            "temporary",
+            "temporary/exports",
+            "temporary/export-deletions",
+        ):
             (self.root / directory).mkdir(parents=True, exist_ok=True)
 
     def resolve(self, relative_path: str) -> Path:
@@ -160,6 +167,80 @@ class StorageService:
         try:
             if quarantine.exists():
                 shutil.rmtree(quarantine)
+            return True
+        except OSError:
+            return False
+
+    def prepare_export(self, export_id: str) -> Path:
+        target = self.resolve(f"temporary/exports/{export_id}")
+        if target.exists():
+            shutil.rmtree(target)
+        target.mkdir(parents=True)
+        return target
+
+    def finalize_export(self, export_id: str, source: Path, file_name: str) -> str:
+        if source.parent.resolve() != self.resolve(f"temporary/exports/{export_id}"):
+            raise public_error("storage_failure", "The temporary export path is invalid.")
+        target_dir = self.resolve(f"exports/{export_id}")
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target = target_dir / file_name
+        try:
+            os.replace(source, target)
+        except OSError as error:
+            raise public_error(
+                "storage_failure", "The completed export could not be stored."
+            ) from error
+        return target.relative_to(self.root).as_posix()
+
+    def cleanup_export_temporary(self, export_id: str) -> bool:
+        directory = self.resolve(f"temporary/exports/{export_id}")
+        try:
+            if directory.exists():
+                shutil.rmtree(directory)
+            return True
+        except OSError:
+            return False
+
+    def cleanup_abandoned_exports(self, minimum_age_seconds: int = 3600) -> int:
+        root = self.resolve("temporary/exports")
+        cutoff = time.time() - minimum_age_seconds
+        removed = 0
+        for child in root.iterdir():
+            try:
+                if child.is_dir() and child.stat().st_mtime < cutoff:
+                    shutil.rmtree(child)
+                    removed += 1
+            except OSError:
+                continue
+        return removed
+
+    def stage_export_deletion(
+        self, export_id: str, relative_path: str | None
+    ) -> list[tuple[Path, Path]]:
+        if not relative_path:
+            return []
+        source = self.resolve(relative_path)
+        if not source.exists():
+            return []
+        quarantine = self.resolve(f"temporary/export-deletions/{export_id}")
+        quarantine.mkdir(parents=True, exist_ok=True)
+        target = quarantine / source.name
+        try:
+            self._replace_with_retry(source, target)
+            return [(source, target)]
+        except OSError as error:
+            raise public_error(
+                "storage_failure", "The export file could not be prepared for deletion."
+            ) from error
+
+    def finalize_export_deletion(self, export_id: str) -> bool:
+        quarantine = self.resolve(f"temporary/export-deletions/{export_id}")
+        export_dir = self.resolve(f"exports/{export_id}")
+        try:
+            if quarantine.exists():
+                shutil.rmtree(quarantine)
+            if export_dir.exists():
+                shutil.rmtree(export_dir)
             return True
         except OSError:
             return False

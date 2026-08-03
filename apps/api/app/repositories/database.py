@@ -69,13 +69,41 @@ CREATE TABLE IF NOT EXISTS local_jobs (
  id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
  kind TEXT NOT NULL, status TEXT NOT NULL, total_items INTEGER NOT NULL,
  completed_items INTEGER NOT NULL DEFAULT 0, error_message TEXT, cancel_requested_at TEXT,
- created_at TEXT NOT NULL, started_at TEXT, completed_at TEXT
+ created_at TEXT NOT NULL, started_at TEXT, completed_at TEXT,
+ lineage_id TEXT, export_id TEXT, progress_percent INTEGER NOT NULL DEFAULT 0,
+ stage TEXT NOT NULL DEFAULT 'queued', message TEXT, error_code TEXT
+);
+CREATE TABLE IF NOT EXISTS exports (
+ id TEXT PRIMARY KEY,
+ source_run_id TEXT REFERENCES runs(id) ON DELETE SET NULL,
+ lineage_id TEXT NOT NULL, source_run_name_snapshot TEXT NOT NULL,
+ source_lineage_name_snapshot TEXT, scope TEXT NOT NULL, format TEXT NOT NULL,
+ status TEXT NOT NULL, settings_json TEXT NOT NULL, settings_schema_version TEXT NOT NULL,
+ sequence_projection_version TEXT NOT NULL, frame_count INTEGER NOT NULL,
+ duration_ms INTEGER, output_storage_path TEXT, media_type TEXT, file_name TEXT,
+ size_bytes INTEGER, width INTEGER, height INTEGER, codec TEXT,
+ render_time_ms INTEGER, encode_time_ms INTEGER,
+ error_code TEXT, error_message TEXT, created_at TEXT NOT NULL,
+ started_at TEXT, completed_at TEXT
+);
+CREATE TABLE IF NOT EXISTS export_frames (
+ export_id TEXT NOT NULL REFERENCES exports(id) ON DELETE CASCADE,
+ ordinal INTEGER NOT NULL, artifact_id TEXT REFERENCES artifacts(id) ON DELETE SET NULL,
+ artifact_id_snapshot TEXT NOT NULL, run_id_snapshot TEXT NOT NULL,
+ run_name_snapshot TEXT NOT NULL, lineage_id TEXT NOT NULL, step_index INTEGER,
+ label TEXT NOT NULL, kind TEXT NOT NULL, operation TEXT, prompt_snapshot TEXT,
+ width INTEGER NOT NULL, height INTEGER NOT NULL, media_type TEXT NOT NULL,
+ branch_boundary_before INTEGER NOT NULL DEFAULT 0, branch_boundary_label TEXT,
+ created_at TEXT NOT NULL, UNIQUE(export_id, ordinal)
 );
 CREATE INDEX IF NOT EXISTS idx_runs_created_at ON runs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_steps_run_id ON steps(run_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_steps_run_index ON steps(run_id, step_index);
 CREATE INDEX IF NOT EXISTS idx_artifacts_run_id ON artifacts(run_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_run_id ON local_jobs(run_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_exports_created_at ON exports(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_exports_run_id ON exports(source_run_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_export_frames_export_id ON export_frames(export_id, ordinal);
 CREATE INDEX IF NOT EXISTS idx_attempts_step_id ON generation_attempts(step_id, attempt_number);
 """
 
@@ -135,6 +163,20 @@ STEP_MIGRATIONS = {
     "moderation": "TEXT NOT NULL DEFAULT 'auto'",
 }
 
+LOCAL_JOB_MIGRATIONS = {
+    "lineage_id": "TEXT",
+    "export_id": "TEXT",
+    "progress_percent": "INTEGER NOT NULL DEFAULT 0",
+    "stage": "TEXT NOT NULL DEFAULT 'queued'",
+    "message": "TEXT",
+    "error_code": "TEXT",
+}
+
+EXPORT_MIGRATIONS = {
+    "render_time_ms": "INTEGER",
+    "encode_time_ms": "INTEGER",
+}
+
 
 class DatabaseError(RuntimeError):
     """Raised when a SQLite operation fails after application startup."""
@@ -157,6 +199,15 @@ class Database:
             connection.executescript(SCHEMA)
             self._add_columns(connection, "runs", RUN_MIGRATIONS)
             self._add_columns(connection, "steps", STEP_MIGRATIONS)
+            self._add_columns(connection, "local_jobs", LOCAL_JOB_MIGRATIONS)
+            self._add_columns(connection, "exports", EXPORT_MIGRATIONS)
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_jobs_export_id "
+                "ON local_jobs(export_id, created_at DESC)"
+            )
+            connection.execute(
+                "UPDATE local_jobs SET kind = 'driftAnalysis' WHERE kind = 'driftSeries'"
+            )
             connection.execute(
                 "UPDATE runs SET iteration_prompt = prompt WHERE iteration_prompt = ''"
             )

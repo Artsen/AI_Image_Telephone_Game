@@ -7,6 +7,7 @@ from app.domain.models import (
     ComparisonAnalysis,
     DriftMetrics,
     LocalAnalysisJob,
+    LocalJobKind,
     LocalJobStatus,
     now_iso,
 )
@@ -41,10 +42,16 @@ def job_contract(row: Row) -> LocalAnalysisJob:
     return LocalAnalysisJob(
         id=row["id"],
         runId=row["run_id"],
-        kind=row["kind"],
+        lineageId=row["lineage_id"],
+        exportId=row["export_id"],
+        kind=LocalJobKind(row["kind"]),
         status=LocalJobStatus(row["status"]),
         totalItems=row["total_items"],
         completedItems=row["completed_items"],
+        progressPercent=row["progress_percent"],
+        stage=row["stage"],
+        message=row["message"],
+        errorCode=row["error_code"],
         errorMessage=row["error_message"],
         cancelRequestedAt=row["cancel_requested_at"],
         createdAt=row["created_at"],
@@ -89,8 +96,9 @@ class AnalysisRepository:
         identifier = uuid.uuid4().hex
         self.db.execute(
             """INSERT INTO local_jobs (id, run_id, kind, status, total_items, completed_items,
-            created_at) VALUES (?, ?, 'driftSeries', 'queued', ?, 0, ?)""",
-            (identifier, run_id, total, now_iso()),
+            progress_percent, stage, message, created_at)
+            VALUES (?, ?, 'driftAnalysis', 'queued', ?, 0, 0, 'queued', ?, ?)""",
+            (identifier, run_id, total, "Waiting for local analysis.", now_iso()),
         )
         return self.job(identifier)
 
@@ -100,7 +108,9 @@ class AnalysisRepository:
 
     def latest_job(self, run_id: str) -> LocalAnalysisJob | None:
         row = self.db.query_one(
-            "SELECT * FROM local_jobs WHERE run_id = ? ORDER BY created_at DESC LIMIT 1", (run_id,)
+            """SELECT * FROM local_jobs WHERE run_id = ? AND kind = 'driftAnalysis'
+            ORDER BY created_at DESC LIMIT 1""",
+            (run_id,),
         )
         return job_contract(row) if row else None
 

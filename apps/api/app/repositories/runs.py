@@ -271,6 +271,15 @@ class RunRepository:
             )
         ]
 
+    def active_exports_reference_run(self, run_id: str) -> bool:
+        row = self.db.query_one(
+            """SELECT 1 FROM export_frames JOIN exports ON exports.id = export_frames.export_id
+            WHERE export_frames.run_id_snapshot = ? AND exports.status IN ('queued', 'running')
+            LIMIT 1""",
+            (run_id,),
+        )
+        return row is not None
+
     def next_step_index(self, run_id: str) -> int:
         row = self.db.query_one(
             "SELECT COALESCE(MAX(step_index), 0) + 1 AS next_index FROM steps WHERE run_id = ?",
@@ -405,8 +414,8 @@ class RunRepository:
     def recover_local_jobs(self) -> int:
         interrupted_at = now_iso()
         return self.db.execute_rowcount(
-            """UPDATE local_jobs SET status = 'failed', completed_at = ?,
+            """UPDATE local_jobs SET status = 'failed', stage = 'failed', completed_at = ?,
             error_message = 'Local analysis was interrupted by an application restart.'
-            WHERE status IN ('queued', 'running')""",
+            WHERE kind = 'driftAnalysis' AND status IN ('queued', 'running')""",
             (interrupted_at,),
         )

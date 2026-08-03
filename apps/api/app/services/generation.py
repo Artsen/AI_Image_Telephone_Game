@@ -352,6 +352,12 @@ class GenerationService:
         run = self._require_run(run_id)
         if run.status in {RunStatus.QUEUED, RunStatus.RUNNING}:
             raise public_error("run_active", "Stop the active run before deleting it.")
+        if self.repository.active_exports_reference_run(run_id):
+            raise public_error(
+                "export_active",
+                "Active exports must finish or be canceled before this run can be deleted. "
+                "Completed exports will remain available.",
+            )
         paths = self.repository.artifact_paths_for_run(run_id)
         staged = self.storage.stage_run_deletion(run_id, paths)
         try:
