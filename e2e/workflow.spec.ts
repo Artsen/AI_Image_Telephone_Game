@@ -33,8 +33,58 @@ test("run three steps, append two, refresh, and delete", async ({
     page.getByRole("region", { name: "Run progress" }),
   ).toContainText("3 of 3 complete");
 
-  await page.getByLabel("Additional steps").fill("2");
-  await page.getByRole("button", { name: "Add 2 steps" }).click();
+  await expect(page.getByLabel("Additional steps")).toHaveCount(0);
+  const continueButton = page.getByRole("button", {
+    name: "Add another phase",
+  });
+  await expect(continueButton).toBeVisible();
+  await testInfo.attach("continuation-compact", {
+    body: await page.screenshot({ fullPage: true }),
+    contentType: "image/png",
+  });
+  await continueButton.click();
+  let phaseDialog = page.getByRole("dialog", {
+    name: "Add an evolution phase",
+  });
+  await expect(phaseDialog).toBeVisible();
+  await expect(
+    phaseDialog.getByAltText("Frame used to start the new phase"),
+  ).toBeVisible();
+  await phaseDialog.getByLabel("Phase name").fill("Palette evolution");
+  await page.keyboard.press("Escape");
+  await expect(phaseDialog).toBeHidden();
+  await expect(continueButton).toBeFocused();
+  await continueButton.click();
+  phaseDialog = page.getByRole("dialog", { name: "Add an evolution phase" });
+  await expect(phaseDialog.getByLabel("Phase name")).toHaveValue(
+    "Palette evolution",
+  );
+  await phaseDialog.getByText("Refine prompt with AI").click();
+  await phaseDialog
+    .getByLabel("Continuation budget action")
+    .selectOption("update");
+  await phaseDialog.getByLabel("New estimated spending limit").fill("1.25");
+  await phaseDialog.getByLabel("Additional steps").fill("2");
+  const dialogA11y = await new AxeBuilder({ page })
+    .include(".add-phase-dialog")
+    .analyze();
+  expect(
+    dialogA11y.violations.filter((item) =>
+      ["serious", "critical"].includes(item.impact ?? ""),
+    ),
+  ).toEqual([]);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  await testInfo.attach("continuation-dialog-expanded", {
+    body: await page.screenshot({ fullPage: true }),
+    contentType: "image/png",
+  });
+  await phaseDialog
+    .getByRole("button", { name: "Add phase and start" })
+    .click();
   await expect(page.getByRole("button", { name: /^Step 4 / })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Step 5 / })).toBeVisible();
   await expect(
@@ -93,8 +143,12 @@ test("stop after current step, preserve output, and continue", async ({
     body: await page.screenshot({ fullPage: true }),
     contentType: "image/png",
   });
-  await page.getByLabel("Additional steps").fill("1");
-  await page.getByRole("button", { name: "Add 1 steps" }).click();
+  await page.getByRole("button", { name: "Add another phase" }).click();
+  await page.getByRole("dialog").getByLabel("Additional steps").fill("1");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Add phase and start" })
+    .click();
   await expect(
     page.getByRole("region", { name: "Run progress" }),
   ).toContainText("4 of 4 complete");
@@ -218,9 +272,9 @@ test("generate a prompt root and continue with an edit", async ({
     .getByLabel("Describe the first image")
     .fill("A red chair centered in a bright white photography studio");
   await page
-    .getByLabel(/Iteration prompt/)
+    .getByLabel("Relative edit prompt")
     .fill("Recreate the previous image faithfully without adding objects");
-  await page.getByRole("spinbutton", { name: "Iterations" }).fill("2");
+  await page.getByRole("spinbutton", { name: "Iterations" }).fill("1");
   await page.getByRole("button", { name: "Start 2-step run" }).click();
   await expect(
     page.getByRole("region", { name: "Run progress" }),
@@ -230,8 +284,12 @@ test("generate a prompt root and continue with an edit", async ({
   ).toBeVisible();
   await page.getByRole("button", { name: /First generated frame/ }).click();
   await expect(page.getByText("generate", { exact: true })).toBeVisible();
-  await page.getByLabel("Additional steps").fill("1");
-  await page.getByRole("button", { name: "Add 1 steps" }).click();
+  await page.getByRole("button", { name: "Add another phase" }).click();
+  await page.getByRole("dialog").getByLabel("Additional steps").fill("1");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Add phase and start" })
+    .click();
   await expect(
     page.getByRole("region", { name: "Run progress" }),
   ).toContainText("3 of 3 complete");

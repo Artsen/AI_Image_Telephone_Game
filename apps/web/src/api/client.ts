@@ -149,6 +149,8 @@ export const api = {
       requestedSteps: number;
       promptImprovementId?: string;
       startImmediately?: boolean;
+      estimatedBudgetMicroUsd?: number;
+      removeBudget?: boolean;
     },
     key: string,
   ): Promise<RunPhase> =>

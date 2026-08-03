@@ -6,7 +6,6 @@ import {
   FileSpreadsheet,
   History,
   ImageOff,
-  KeyRound,
   LoaderCircle,
   Plus,
   RotateCcw,
@@ -15,7 +14,7 @@ import {
   Film,
   Trash2,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   Artifact,
   CostEstimate,
@@ -24,12 +23,16 @@ import type {
   RuntimeConfig,
 } from "@image-telephone/contracts";
 import { api } from "../../api/client";
+import {
+  AddPhaseDialog,
+  type AddPhaseOptions,
+  type PhaseDraft,
+} from "../../components/AddPhaseDialog";
 import { DeleteRunDialog } from "../../components/DeleteRunDialog";
-import { PromptImprover } from "../../components/PromptImprover";
+import { RunContinuationPanel } from "../../components/RunContinuationPanel";
 import {
   Button,
   EmptyState,
-  Field,
   Metric,
   Notice,
   Panel,
@@ -61,13 +64,7 @@ export function RunView({
   busy: boolean;
   error: string | null;
   onTemporaryKey: (key: string) => void;
-  onAddPhase: (
-    name: string,
-    prompt: string,
-    steps: number,
-    key: string,
-    promptImprovementId?: string,
-  ) => Promise<void>;
+  onAddPhase: (options: AddPhaseOptions) => Promise<boolean>;
   onStop: () => Promise<void>;
   onRetry: (stepIndex: number, key: string) => Promise<void>;
   onDelete: (run: Run) => Promise<void>;
@@ -77,28 +74,32 @@ export function RunView({
   onExport: () => void;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [additional, setAdditional] = useState(5);
-  const [phaseName, setPhaseName] = useState("Next phase");
-  const [phasePrompt, setPhasePrompt] = useState("");
-  const [phaseImprovementId, setPhaseImprovementId] = useState<string>();
+  const [phaseDialogOpen, setPhaseDialogOpen] = useState(false);
+  const [phaseDraft, setPhaseDraft] = useState<PhaseDraft>(() =>
+    createPhaseDraft(run),
+  );
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [continuationEstimate, setContinuationEstimate] =
     useState<CostEstimate | null>(null);
   const [telemetry, setTelemetry] = useState<RunTelemetry | null>(null);
-  const [budgetMode, setBudgetMode] = useState<"keep" | "update" | "remove">(
-    "keep",
-  );
-  const [budgetValue, setBudgetValue] = useState("");
+  const phaseTriggerRef = useRef<HTMLButtonElement>(null);
+  const draftRunId = useRef(run?.id);
   const generated = useMemo(
     () => run?.artifacts.filter((item) => item.kind === "generated") ?? [],
     [run?.artifacts],
   );
-  const newestArtifactId = (generated.at(-1) ?? run?.sourceArtifact)?.id;
+  const newestArtifact = generated.at(-1) ?? run?.sourceArtifact ?? null;
+  const newestArtifactId = newestArtifact?.id;
+  const remainingCapacity = Math.max(0, 50 - (run?.requestedIterations ?? 0));
 
   useEffect(() => {
-    if (run && !phasePrompt) setPhasePrompt(run.iterationPrompt);
-  }, [phasePrompt, run]);
+    if (draftRunId.current === run?.id) return;
+    draftRunId.current = run?.id;
+    setPhaseDraft(createPhaseDraft(run));
+    setPhaseDialogOpen(false);
+    setContinuationEstimate(null);
+  }, [run]);
 
   useEffect(() => {
     if (newestArtifactId) setSelectedId(newestArtifactId);
@@ -111,21 +112,31 @@ export function RunView({
       .catch(() => setTelemetry(null));
   }, [run]);
   useEffect(() => {
-    if (!run || !terminalStatuses.has(run.status)) return;
+    if (
+      !run ||
+      !phaseDialogOpen ||
+      !terminalStatuses.has(run.status) ||
+      !Number.isInteger(phaseDraft.steps) ||
+      phaseDraft.steps < 1 ||
+      phaseDraft.steps > remainingCapacity
+    ) {
+      setContinuationEstimate(null);
+      return;
+    }
     const timeout = window.setTimeout(() => {
       void api
         .costEstimate({
           model: run.model,
           size: run.size,
           quality: run.quality,
-          iterations: additional,
+          iterations: phaseDraft.steps,
           completedCostMicroUsd: run.estimatedCostMicroUsd,
         })
         .then(setContinuationEstimate)
         .catch(() => setContinuationEstimate(null));
     }, 250);
     return () => window.clearTimeout(timeout);
-  }, [additional, run]);
+  }, [phaseDialogOpen, phaseDraft.steps, remainingCapacity, run]);
 
   if (!run)
     return (
@@ -165,7 +176,7 @@ export function RunView({
     active && run.startedAt
       ? Math.max(0, Date.now() - new Date(run.startedAt).getTime())
       : run.totalLatencyMs;
-  const canContinue =
+  const canRetry =
     terminalStatuses.has(run.status) &&
     !busy &&
     (!!config?.apiKeyConfigured || !!config?.mockGeneration || !!temporaryKey);
@@ -214,7 +225,7 @@ export function RunView({
             <>
               <Button
                 variant="secondary"
-                disabled={!canContinue}
+                disabled={!canRetry}
                 onClick={() => void onRetry(failedStep.index, temporaryKey)}
                 icon={<RotateCcw size={16} />}
               >
@@ -553,128 +564,20 @@ export function RunView({
       )}
 
       {terminalStatuses.has(run.status) && (
-        <Panel className="continue-panel">
-          <SectionHeader eyebrow="Continue run" title="Add another loop" />
-          <p>
-            The next step starts from the latest successful output
-            {generated.length
-              ? `, step ${run.completedIterations}`
-              : ", the source image"}
-            .
-          </p>
-          {continuationEstimate && (
-            <div className="continuation-estimate" aria-live="polite">
-              <span>Current estimated cost: {usd(run.estimatedCostUsd)}</span>
-              <span>
-                {additional} additional steps:{" "}
-                {formatEstimate(continuationEstimate)}
-              </span>
-              <strong>
-                New estimated total:{" "}
-                {usd(continuationEstimate.newEstimatedTotalUsd)}
-              </strong>
-            </div>
-          )}
-          <div className="continue-controls">
-            <Field label="Phase name">
-              <input
-                maxLength={100}
-                value={phaseName}
-                onChange={(event) => setPhaseName(event.target.value)}
-              />
-            </Field>
-            <Field label="Relative edit prompt">
-              <textarea
-                rows={5}
-                maxLength={4000}
-                value={phasePrompt}
-                onChange={(event) => setPhasePrompt(event.target.value)}
-              />
-            </Field>
-            <PromptImprover
-              value={phasePrompt}
-              purpose="iterationEdit"
-              apiKey={temporaryKey}
-              disabled={!config?.promptAssistant.available}
-              context={{
-                runId: run.id,
-                artifactId: newestArtifactId,
-                includeImage: Boolean(newestArtifactId),
-              }}
-              onAccept={(prompt, improvementId) => {
-                setPhasePrompt(prompt);
-                setPhaseImprovementId(improvementId);
-              }}
-            />
-            <Field label="Additional steps">
-              <input
-                aria-label="Additional steps"
-                type="number"
-                min={1}
-                max={50}
-                value={additional}
-                onChange={(event) =>
-                  setAdditional(
-                    Math.min(50, Math.max(1, Number(event.target.value) || 1)),
-                  )
-                }
-              />
-            </Field>
-            <Field label="Estimated spending limit">
-              <select
-                aria-label="Continuation budget action"
-                value={budgetMode}
-                onChange={(event) =>
-                  setBudgetMode(event.target.value as typeof budgetMode)
-                }
-              >
-                <option value="keep">Keep current limit</option>
-                <option value="update">Set or increase limit</option>
-                <option value="remove">Remove limit</option>
-              </select>
-            </Field>
-            {budgetMode === "update" && (
-              <Field label="New estimated spending limit (USD)">
-                <input
-                  aria-label="New estimated spending limit"
-                  inputMode="decimal"
-                  value={budgetValue}
-                  onChange={(event) => setBudgetValue(event.target.value)}
-                />
-              </Field>
-            )}
-            {!config?.apiKeyConfigured && !config?.mockGeneration && (
-              <Field label="Temporary OpenAI API key">
-                <div className="key-input">
-                  <KeyRound size={17} />
-                  <input
-                    aria-label="Temporary OpenAI API key"
-                    type="password"
-                    autoComplete="off"
-                    value={temporaryKey}
-                    onChange={(event) => onTemporaryKey(event.target.value)}
-                    placeholder="sk-..."
-                  />
-                </div>
-              </Field>
-            )}
-            <Button
-              icon={<RotateCcw size={17} />}
-              disabled={!canContinue}
-              onClick={() =>
-                void onAddPhase(
-                  phaseName,
-                  phasePrompt,
-                  additional,
-                  temporaryKey,
-                  phaseImprovementId,
-                )
-              }
-            >
-              {busy ? "Queuing..." : `Add ${additional} steps`}
-            </Button>
-          </div>
-        </Panel>
+        <RunContinuationPanel
+          run={run}
+          artifact={newestArtifact}
+          sourceLabel={
+            generated.length
+              ? `Step ${run.completedIterations}`
+              : "Source image"
+          }
+          phase={recentPhase(run)}
+          remainingCapacity={remainingCapacity}
+          busy={busy}
+          triggerRef={phaseTriggerRef}
+          onOpen={() => setPhaseDialogOpen(true)}
+        />
       )}
 
       <div className="run-actions">
@@ -722,6 +625,36 @@ export function RunView({
         onCancel={() => setConfirmDelete(false)}
         onConfirm={() => void confirmDeletion()}
       />
+      <AddPhaseDialog
+        open={phaseDialogOpen}
+        run={run}
+        config={config}
+        artifact={newestArtifact}
+        sourceLabel={
+          generated.length ? `Step ${run.completedIterations}` : "Source image"
+        }
+        draft={phaseDraft}
+        estimate={continuationEstimate}
+        remainingCapacity={remainingCapacity}
+        temporaryKey={temporaryKey}
+        busy={busy}
+        error={error}
+        triggerRef={phaseTriggerRef}
+        onDraftChange={setPhaseDraft}
+        onTemporaryKey={onTemporaryKey}
+        onClose={() => setPhaseDialogOpen(false)}
+        onSubmit={async (options) => {
+          const succeeded = await onAddPhase(options);
+          if (succeeded) {
+            setPhaseDraft(
+              createPhaseDraftAfterSuccess(run, options, remainingCapacity),
+            );
+            setContinuationEstimate(null);
+            setPhaseDialogOpen(false);
+          }
+          return succeeded;
+        }}
+      />
       <p className="cost-disclaimer">
         Cost values are estimates based on recorded usage and the app&apos;s
         pricing catalog. Your OpenAI invoice is the billing source of truth.
@@ -738,10 +671,39 @@ function usd(value: string) {
     maximumFractionDigits: 3,
   }).format(Number(value));
 }
-function formatEstimate(estimate: CostEstimate) {
-  return estimate.totalEstimateUsd
-    ? usd(estimate.totalEstimateUsd)
-    : `${usd(estimate.minimumEstimateUsd)}-${usd(estimate.maximumEstimateUsd)}`;
+function createPhaseDraft(run: Run | null): PhaseDraft {
+  const remaining = Math.max(1, 50 - (run?.requestedIterations ?? 0));
+  return {
+    name: `Phase ${(run?.phases.length ?? 0) + 1}`,
+    prompt: run?.phases.at(-1)?.prompt || run?.iterationPrompt || "",
+    steps: Math.min(5, remaining),
+    budgetMode: "keep",
+    budgetValue: "",
+  };
+}
+
+function createPhaseDraftAfterSuccess(
+  run: Run,
+  options: AddPhaseOptions,
+  priorCapacity: number,
+): PhaseDraft {
+  return {
+    name: `Phase ${run.phases.length + 2}`,
+    prompt: options.prompt,
+    steps: Math.min(5, Math.max(1, priorCapacity - options.steps)),
+    budgetMode: "keep",
+    budgetValue: "",
+  };
+}
+
+function recentPhase(run: Run) {
+  return (
+    [...run.phases]
+      .reverse()
+      .find((phase) => phase.completedSteps < phase.requestedSteps) ??
+    run.phases.at(-1) ??
+    null
+  );
 }
 function costBasis(value?: string | null) {
   if (value === "providerUsage") return "Provider-reported usage";

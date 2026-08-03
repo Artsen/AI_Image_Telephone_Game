@@ -7,6 +7,7 @@ import { HistoryView } from "./features/history/HistoryView";
 import { PrepareView, type Draft } from "./features/prepare/PrepareView";
 import { CompareView } from "./features/compare/CompareView";
 import { RunView } from "./features/run/RunView";
+import type { AddPhaseOptions } from "./components/AddPhaseDialog";
 import { ExportsView } from "./features/exports/ExportsView";
 
 const defaultPrompt =
@@ -200,33 +201,35 @@ export default function App() {
     }
   };
 
-  const addPhase = async (
-    name: string,
-    prompt: string,
-    steps: number,
-    key: string,
-    promptImprovementId?: string,
-  ) => {
-    if (!run) return;
+  const addPhase = async (options: AddPhaseOptions): Promise<boolean> => {
+    if (!run) return false;
     setBusy(true);
     setError(null);
     try {
       await api.appendPhase(
         run.id,
         {
-          name,
-          prompt,
-          requestedSteps: steps,
+          name: options.name,
+          prompt: options.prompt,
+          requestedSteps: options.steps,
           startImmediately: true,
-          ...(promptImprovementId ? { promptImprovementId } : {}),
+          ...(options.promptImprovementId
+            ? { promptImprovementId: options.promptImprovementId }
+            : {}),
+          ...(options.estimatedBudgetMicroUsd !== undefined
+            ? { estimatedBudgetMicroUsd: options.estimatedBudgetMicroUsd }
+            : {}),
+          ...(options.removeBudget ? { removeBudget: true } : {}),
         },
-        key,
+        options.temporaryKey,
       );
       const updated = await api.run(run.id);
       setRun(updated);
       setRuns((current) => upsert(current, updated));
+      return true;
     } catch (caught) {
       setError(message(caught));
+      return false;
     } finally {
       setBusy(false);
     }

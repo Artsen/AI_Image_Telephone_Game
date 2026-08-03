@@ -83,7 +83,7 @@ from app.services.prompt_assistant import PromptAssistantService
 from app.services.storage import MEDIA_TYPES, StorageService
 from app.services.telemetry import TelemetryService
 
-VERSION = "2.4.0-alpha.1"
+VERSION = "2.4.0-alpha.2"
 
 
 def create_app(

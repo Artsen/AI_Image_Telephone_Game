@@ -958,36 +958,211 @@ p {
   font-size: 12px;
   white-space: pre-wrap;
 }
-.continue-panel > p {
-  margin: -7px 0 18px;
-  color: var(--muted);
-  font-size: 13px;
+.continue-summary-panel {
+  display: grid;
+  grid-template-columns: 108px minmax(0, 1fr) auto;
+  gap: 18px;
+  align-items: center;
 }
-.continuation-estimate {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-  margin-bottom: 16px;
-  padding: 12px;
+.continue-source-preview {
+  display: grid;
+  gap: 7px;
+}
+.continue-source-preview img {
+  width: 108px;
+  aspect-ratio: 1;
+  object-fit: cover;
   border: 1px solid var(--border);
-  border-radius: 7px;
-  color: var(--muted);
+  border-radius: 6px;
+  background: var(--surface-2);
+}
+.continue-source-preview div,
+.phase-source-preview div {
+  display: grid;
+  gap: 2px;
+}
+.continue-source-preview span,
+.phase-source-preview span,
+.continue-eyebrow {
+  color: var(--subtle);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.continue-source-preview strong {
   font-size: 12px;
 }
-.continuation-estimate strong {
-  color: var(--text);
+.continue-summary-copy h2 {
+  margin: 4px 0 7px;
+  font-size: 18px;
 }
-.continue-controls {
+.continue-summary-copy p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.continue-phase-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.continue-summary-action {
   display: grid;
-  grid-template-columns: repeat(2, minmax(140px, 0.5fr)) minmax(210px, 1fr) auto;
-  gap: 12px;
-  align-items: end;
+  justify-items: end;
+  gap: 3px;
+  min-width: 190px;
+  text-align: right;
 }
-.continue-controls .field {
+.continue-summary-action > strong {
+  font-size: 20px;
+}
+.continue-summary-action > span,
+.continue-summary-action > small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.continue-summary-action .button {
+  margin-top: 10px;
+}
+
+.dialog.add-phase-dialog {
+  width: min(920px, 100%);
+  max-height: min(820px, calc(100vh - 36px));
+  padding: 0;
+  overflow: hidden;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.add-phase-dialog form {
+  min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.dialog .add-phase-header {
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--border);
+  align-items: flex-start;
+}
+.add-phase-header p {
+  margin: 2px 0 0;
+  font-size: 12px;
+}
+.dialog .add-phase-header span {
+  color: var(--ember);
+}
+.add-phase-dialog-body {
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(260px, 0.75fr);
+  gap: 24px;
+  padding: 20px;
+}
+.add-phase-main {
+  min-width: 0;
+}
+.add-phase-main .field {
+  margin-bottom: 14px;
+}
+.field-error {
+  display: block;
+  margin: -9px 0 14px;
+  color: var(--danger);
+  font-size: 11px;
+}
+.phase-assistant-disclosure {
+  margin: -4px 0 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.phase-assistant-disclosure > summary,
+.estimate-assumptions > summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 650;
+}
+.dialog .phase-assistant-disclosure > p {
+  margin: 8px 0 12px;
+  font-size: 12px;
+}
+.add-phase-summary {
+  align-self: start;
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-2);
+}
+.phase-source-preview {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+}
+.phase-source-preview img {
+  width: 76px;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 5px;
+  background: var(--surface);
+}
+.phase-source-preview strong {
+  font-size: 13px;
+}
+.phase-cost-summary {
+  display: grid;
+  gap: 9px;
   margin: 0;
 }
-.continue-controls .button {
-  min-height: 42px;
+.phase-cost-summary div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.phase-cost-summary dt {
+  color: var(--muted);
+}
+.phase-cost-summary dd {
+  margin: 0;
+  font-weight: 650;
+  text-align: right;
+}
+.estimate-assumptions ul {
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.dialog .phase-budget-note {
+  margin: 0;
+  font-size: 11px;
+}
+.dialog .add-phase-footer {
+  min-height: 72px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.add-phase-footer > div:first-child {
+  min-width: 0;
+  flex: 1;
+}
+.add-phase-footer .notice {
+  margin: 0;
+}
+.add-phase-footer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
 }
 .run-actions {
   display: flex;
@@ -1940,11 +2115,29 @@ p {
   .sequence-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .continue-controls {
-    grid-template-columns: 1fr 1fr;
+  .continue-summary-panel {
+    grid-template-columns: 92px minmax(0, 1fr);
   }
-  .continue-controls .button {
+  .continue-source-preview img {
+    width: 92px;
+  }
+  .continue-summary-action {
     grid-column: 1 / -1;
+    justify-items: start;
+    min-width: 0;
+    text-align: left;
+  }
+  .add-phase-backdrop {
+    padding: 8px;
+  }
+  .add-phase-dialog {
+    max-height: calc(100vh - 16px);
+  }
+  .add-phase-dialog-body {
+    grid-template-columns: 1fr;
+  }
+  .add-phase-summary {
+    grid-row: 1;
   }
   .settings-panel {
     order: 2;
@@ -2025,8 +2218,32 @@ p {
   .sequence-grid {
     grid-template-columns: 1fr;
   }
-  .continue-controls {
+  .continue-summary-panel {
     grid-template-columns: 1fr;
+  }
+  .continue-source-preview {
+    grid-template-columns: 72px minmax(0, 1fr);
+    align-items: center;
+  }
+  .continue-source-preview img {
+    width: 72px;
+  }
+  .dialog .add-phase-header,
+  .add-phase-dialog-body,
+  .dialog .add-phase-footer {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .dialog .add-phase-footer {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .add-phase-footer-actions,
+  .add-phase-footer-actions .button {
+    width: 100%;
+  }
+  .add-phase-footer-actions .button {
+    justify-content: center;
   }
   .advanced-grid,
   .run-control-strip {

@@ -342,6 +342,7 @@ describe("Image Telephone workspace", () => {
   it("adds steps to the existing run", async () => {
     const completed = makeRun();
     const continued = makeRun("completed", 5, 5);
+    let phaseRequest: Record<string, unknown> | null = null;
     restoreRun(completed);
     (fetch as ReturnType<typeof vi.fn>).mockImplementation(
       async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -350,7 +351,8 @@ describe("Image Telephone workspace", () => {
           return Response.json({ ...config, apiKeyConfigured: true });
         if (url.endsWith("/api/runs") && !init?.method)
           return Response.json([completed]);
-        if (url.endsWith("/phases"))
+        if (url.endsWith("/phases")) {
+          phaseRequest = JSON.parse(String(init?.body));
           return Response.json(
             {
               id: "phase-2",
@@ -370,14 +372,60 @@ describe("Image Telephone workspace", () => {
             },
             { status: 201 },
           );
+        }
         return Response.json(continued);
       },
     );
     render(<App />);
-    await screen.findByText("Add another loop");
-    const additional = screen.getByLabelText("Additional steps");
+    await screen.findByText("Continue experiment");
+    expect(screen.queryByLabelText("Additional steps")).not.toBeInTheDocument();
+    const trigger = screen.getByRole("button", {
+      name: "Add first evolution phase",
+    });
+    await userEvent.click(trigger);
+    const dialog = screen.getByRole("dialog", {
+      name: "Add an evolution phase",
+    });
+    fireEvent.change(within(dialog).getByLabelText("Phase name"), {
+      target: { value: "Color study" },
+    });
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Close phase dialog" }),
+    );
+    expect(trigger).toHaveFocus();
+    await userEvent.click(trigger);
+    expect(
+      within(screen.getByRole("dialog")).getByLabelText("Phase name"),
+    ).toHaveValue("Color study");
+    fireEvent.change(
+      within(screen.getByRole("dialog")).getByLabelText("Relative edit prompt"),
+      {
+        target: {
+          value: "Preserve the image and shift the palette toward green.",
+        },
+      },
+    );
+    const additional = within(screen.getByRole("dialog")).getByLabelText(
+      "Additional steps",
+    );
     fireEvent.change(additional, { target: { value: "2" } });
-    await userEvent.click(screen.getByRole("button", { name: "Add 2 steps" }));
+    await userEvent.selectOptions(
+      within(screen.getByRole("dialog")).getByLabelText(
+        "Continuation budget action",
+      ),
+      "update",
+    );
+    await userEvent.type(
+      within(screen.getByRole("dialog")).getByLabelText(
+        "New estimated spending limit",
+      ),
+      "1.50",
+    );
+    await userEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Add phase and start",
+      }),
+    );
     await waitFor(() =>
       expect(
         screen.getByRole("region", { name: "Run progress" }),
@@ -386,6 +434,12 @@ describe("Image Telephone workspace", () => {
     expect(screen.getAllByRole("button", { name: /^Step [1-5]/ })).toHaveLength(
       5,
     );
+    expect(phaseRequest).toMatchObject({
+      name: "Color study",
+      requestedSteps: 2,
+      estimatedBudgetMicroUsd: 1_500_000,
+      startImmediately: true,
+    });
   });
 
   it("confirms deletion and removes the run from history", async () => {
@@ -421,10 +475,24 @@ describe("Image Telephone workspace", () => {
     restoreRun(completed);
     render(<App />);
     expect(await screen.findByText("Telephone sequence")).toBeInTheDocument();
-    expect(screen.getByText("Add another loop")).toBeInTheDocument();
+    expect(screen.getByText("Continue experiment")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Run history" }),
     ).toBeInTheDocument();
+  });
+
+  it("disables continuation when the run reaches its step capacity", async () => {
+    const completed = makeRun("completed", 3, 50);
+    restoreRun(completed);
+    render(<App />);
+    const action = await screen.findByRole("button", {
+      name: "Add first evolution phase",
+    });
+    expect(action).toBeDisabled();
+    expect(
+      screen.getByText("This run has reached the 50-step limit."),
+    ).toBeVisible();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("compares lineage frames, switches modes, and opens branch settings", async () => {
