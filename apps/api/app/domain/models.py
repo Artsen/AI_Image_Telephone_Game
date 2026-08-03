@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -44,6 +45,44 @@ class LocalJobStatus(StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELED = "canceled"
+
+
+class LocalJobKind(StrEnum):
+    DRIFT_ANALYSIS = "driftAnalysis"
+    MEDIA_EXPORT = "mediaExport"
+
+
+class ExportFormat(StrEnum):
+    MP4 = "mp4"
+    GIF = "gif"
+    ANIMATED_WEBP = "animatedWebp"
+    CONTACT_SHEET = "contactSheet"
+    SEQUENCE_ZIP = "sequenceZip"
+
+
+class ExportScope(StrEnum):
+    RUN = "run"
+    LINEAGE_PATH = "lineagePath"
+
+
+class ExportStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELED = "canceled"
+
+
+class ResolutionMode(StrEnum):
+    SOURCE_MAXIMUM = "sourceMaximum"
+    PRESET = "preset"
+    CUSTOM = "custom"
+
+
+class FitMode(StrEnum):
+    CONTAIN = "contain"
+    COVER = "cover"
+    STRETCH = "stretch"
 
 
 class CostBasis(StrEnum):
@@ -421,6 +460,12 @@ class FrameReference(Contract):
     stepIndex: int | None = None
     label: str
     kind: str
+    operation: GenerationOperation | None = None
+    promptSnapshot: str | None = None
+    originType: RunOriginType
+    mediaType: str
+    branchBoundaryBefore: bool = False
+    branchBoundaryLabel: str | None = None
     url: str
     width: int
     height: int
@@ -510,18 +555,221 @@ class ComparisonAnalysis(Contract):
     cached: bool = False
 
 
-class LocalAnalysisJob(Contract):
+class LocalJob(Contract):
     id: str
-    runId: str
-    kind: str
+    kind: LocalJobKind
     status: LocalJobStatus
+    runId: str | None = None
+    lineageId: str | None = None
+    exportId: str | None = None
     totalItems: int
     completedItems: int
+    progressPercent: int = Field(default=0, ge=0, le=100)
+    stage: str = "queued"
+    message: str | None = None
+    errorCode: str | None = None
     errorMessage: str | None = None
     cancelRequestedAt: str | None = None
     createdAt: str
     startedAt: str | None = None
     completedAt: str | None = None
+
+
+# Backward-compatible name retained for drift-analysis imports.
+LocalAnalysisJob = LocalJob
+
+
+class ExportBaseSettings(Contract):
+    sequenceScope: ExportScope = ExportScope.RUN
+    startFrameIndex: int = Field(default=0, ge=0, le=50)
+    endFrameIndex: int | None = Field(default=None, ge=0, le=50)
+    resolutionMode: ResolutionMode = ResolutionMode.PRESET
+    width: int | None = Field(default=1280, ge=64, le=3840)
+    height: int | None = Field(default=720, ge=64, le=3840)
+    fitMode: FitMode = FitMode.CONTAIN
+    backgroundColor: str = Field(default="#111111", pattern=r"^#[0-9A-Fa-f]{6}$")
+    frameDurationMs: int = Field(default=500, ge=100, le=10000)
+    firstFrameHoldMs: int = Field(default=0, ge=0, le=30000)
+    lastFrameHoldMs: int = Field(default=0, ge=0, le=30000)
+    includeFrameLabels: bool = True
+    includeBranchLabels: bool = True
+    includePromptCaptions: bool = False
+    promptCaptionMaxCharacters: int = Field(default=160, ge=20, le=500)
+    outputName: str = Field(default="image-telephone-export", min_length=1, max_length=120)
+
+
+class Mp4ExportSettings(ExportBaseSettings):
+    format: Literal[ExportFormat.MP4] = ExportFormat.MP4
+    qualityPreset: Literal["high", "balanced", "small"] = "balanced"
+
+
+class GifExportSettings(ExportBaseSettings):
+    format: Literal[ExportFormat.GIF] = ExportFormat.GIF
+    loopCount: int = Field(default=0, ge=0, le=100)
+    dithering: bool = True
+    optimizeColors: bool = True
+
+
+class AnimatedWebpExportSettings(ExportBaseSettings):
+    format: Literal[ExportFormat.ANIMATED_WEBP] = ExportFormat.ANIMATED_WEBP
+    loopCount: int = Field(default=0, ge=0, le=100)
+    quality: int = Field(default=80, ge=0, le=100)
+    lossless: bool = False
+    effort: Literal["fast", "balanced", "best"] = "balanced"
+
+
+class ContactSheetExportSettings(ExportBaseSettings):
+    format: Literal[ExportFormat.CONTACT_SHEET] = ExportFormat.CONTACT_SHEET
+    outputFormat: Literal["png", "jpeg"] = "png"
+    columns: int = Field(default=4, ge=2, le=8)
+    cellWidth: int = Field(default=320, ge=96, le=1024)
+    padding: int = Field(default=16, ge=0, le=64)
+    header: bool = True
+    includePromptExcerpts: bool = False
+
+
+class SequenceZipExportSettings(ExportBaseSettings):
+    format: Literal[ExportFormat.SEQUENCE_ZIP] = ExportFormat.SEQUENCE_ZIP
+    frameMode: Literal["original", "rendered"] = "original"
+    includeJsonManifest: bool = True
+    includeCsvManifest: bool = True
+    includeTelemetrySummary: bool = False
+    includeContactSheet: bool = False
+
+
+ExportSettings = Annotated[
+    Mp4ExportSettings
+    | GifExportSettings
+    | AnimatedWebpExportSettings
+    | ContactSheetExportSettings
+    | SequenceZipExportSettings,
+    Field(discriminator="format"),
+]
+
+
+class ExportFrame(Contract):
+    exportId: str
+    ordinal: int
+    artifactId: str | None
+    artifactIdSnapshot: str
+    runIdSnapshot: str
+    runNameSnapshot: str
+    lineageId: str
+    stepIndex: int | None
+    label: str
+    kind: str
+    operation: GenerationOperation | None
+    promptSnapshot: str | None
+    width: int
+    height: int
+    mediaType: str
+    branchBoundaryBefore: bool
+    branchBoundaryLabel: str | None
+    createdAt: str
+
+
+class ExportArtifact(Contract):
+    id: str
+    exportId: str
+    fileName: str
+    mediaType: str
+    sizeBytes: int
+    width: int | None = None
+    height: int | None = None
+    durationMs: int | None = None
+    frameCount: int
+    codec: str | None = None
+    createdAt: str
+    downloadUrl: str
+    previewUrl: str | None = None
+
+
+class MediaExport(Contract):
+    id: str
+    sourceRunId: str | None
+    lineageId: str
+    sourceRunNameSnapshot: str
+    sourceLineageNameSnapshot: str | None = None
+    scope: ExportScope
+    format: ExportFormat
+    status: ExportStatus
+    settings: ExportSettings
+    settingsSchemaVersion: str
+    sequenceProjectionVersion: str
+    frameCount: int
+    durationMs: int | None = None
+    width: int | None = None
+    height: int | None = None
+    codec: str | None = None
+    renderTimeMs: int | None = None
+    encodeTimeMs: int | None = None
+    errorCode: str | None = None
+    errorMessage: str | None = None
+    createdAt: str
+    startedAt: str | None = None
+    completedAt: str | None = None
+    frames: list[ExportFrame] = Field(default_factory=list)
+    artifact: ExportArtifact | None = None
+    job: LocalJob | None = None
+    retryAvailable: bool = False
+
+
+class ExportFormatCapability(Contract):
+    format: ExportFormat
+    available: bool
+    reason: str | None = None
+    maxFrames: int
+    maxPixelCount: int
+    maxDurationMs: int | None = None
+
+
+class ExportDefaults(Contract):
+    width: int = 1280
+    height: int = 720
+    fitMode: FitMode = FitMode.CONTAIN
+    backgroundColor: str = "#111111"
+    frameDurationMs: int = 500
+
+
+class ExportCapabilities(Contract):
+    supportedFormats: list[ExportFormat]
+    formats: list[ExportFormatCapability]
+    mp4Available: bool
+    gifAvailable: bool = True
+    animatedWebpAvailable: bool
+    contactSheetAvailable: bool = True
+    sequenceZipAvailable: bool = True
+    ffmpegVersion: str | None = None
+    h264Encoder: str | None = None
+    ffprobeAvailable: bool = False
+    pillowAnimatedWebpSupport: bool
+    presets: dict[str, list[int]]
+    defaults: ExportDefaults = Field(default_factory=ExportDefaults)
+    warnings: list[str] = Field(default_factory=list)
+    capabilityVersion: str = "image-telephone-export-capabilities-v1"
+    documentationVerifiedAt: str
+
+
+class ExportDeleteResponse(Contract):
+    exportId: str
+    deleted: bool
+    deletedFiles: int
+    cleanupPending: bool
+
+
+class ExportPreviewRequest(Contract):
+    runId: str
+    sequenceScope: ExportScope = ExportScope.RUN
+    frameOrdinal: int = Field(ge=0, le=50)
+    resolutionMode: ResolutionMode = ResolutionMode.PRESET
+    width: int = Field(default=640, ge=64, le=1920)
+    height: int = Field(default=360, ge=64, le=1920)
+    fitMode: FitMode = FitMode.CONTAIN
+    backgroundColor: str = Field(default="#111111", pattern=r"^#[0-9A-Fa-f]{6}$")
+    includeFrameLabels: bool = True
+    includeBranchLabels: bool = True
+    includePromptCaptions: bool = False
+    promptCaptionMaxCharacters: int = Field(default=160, ge=20, le=500)
 
 
 class DriftPoint(Contract):
