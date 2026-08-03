@@ -5,6 +5,7 @@ import type {
   InputHTMLAttributes,
   ReactNode,
 } from "react";
+import { forwardRef } from "react";
 
 export function AppMark() {
   return (
@@ -14,22 +15,20 @@ export function AppMark() {
     </span>
   );
 }
-export function Button({
-  variant = "primary",
-  icon,
-  children,
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: "primary" | "secondary" | "quiet";
-  icon?: ReactNode;
-}) {
+export const Button = forwardRef<
+  HTMLButtonElement,
+  ButtonHTMLAttributes<HTMLButtonElement> & {
+    variant?: "primary" | "secondary" | "quiet";
+    icon?: ReactNode;
+  }
+>(function Button({ variant = "primary", icon, children, ...props }, ref) {
   return (
-    <button className={`button button-${variant}`} {...props}>
+    <button ref={ref} className={`button button-${variant}`} {...props}>
       {icon}
       {children}
     </button>
   );
-}
+});
 export function IconButton({
   label,
   children,
