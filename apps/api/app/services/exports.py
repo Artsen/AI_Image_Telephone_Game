@@ -163,6 +163,19 @@ class ExportService:
                     "phase_ordinal_snapshot": frame.phaseOrdinal,
                     "phase_step_index": frame.phaseStepIndex,
                     "phase_boundary_before": int(frame.phaseBoundaryBefore),
+                    "candidate_batch_id_snapshot": frame.candidateBatchId,
+                    "candidate_id_snapshot": frame.candidateId,
+                    "candidate_ordinal_snapshot": frame.candidateOrdinal,
+                    "candidate_count_snapshot": (
+                        next(
+                            (
+                                batch.candidateCount
+                                for batch in run.candidateBatches
+                                if batch.id == frame.candidateBatchId
+                            ),
+                            None,
+                        )
+                    ),
                     "created_at": frame.createdAt,
                 }
             )

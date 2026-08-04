@@ -6,6 +6,46 @@ export const runOriginSchema = z.enum([
   "branch",
 ]);
 export const generationOperationSchema = z.enum(["generate", "edit"]);
+export const runStatusValueSchema = z.enum([
+  "draft",
+  "queued",
+  "running",
+  "completed",
+  "failed",
+  "canceled",
+  "awaitingSelection",
+]);
+export const stepStatusSchema = z.enum([
+  "queued",
+  "running",
+  "completed",
+  "failed",
+  "canceled",
+  "awaitingSelection",
+]);
+export const stepExecutionModeSchema = z.enum(["single", "candidateSet"]);
+export const candidateBatchStatusSchema = z.enum([
+  "queued",
+  "running",
+  "awaitingSelection",
+  "resolved",
+  "failed",
+  "canceled",
+]);
+export const candidateStatusSchema = z.enum([
+  "queued",
+  "running",
+  "completed",
+  "failed",
+  "canceled",
+]);
+export const costBasisSchema = z.enum([
+  "providerUsage",
+  "catalogEstimate",
+  "mock",
+  "unavailable",
+  "candidateSet",
+]);
 export const phaseStatusSchema = z.enum([
   "planned",
   "active",
@@ -75,7 +115,7 @@ export const artifactSchema = z
     id: z.string(),
     runId: z.string(),
     stepId: z.string().nullable(),
-    kind: z.enum(["source", "generated"]),
+    kind: z.enum(["source", "generated", "candidate"]),
     displayName: z.string(),
     mediaType: z.string(),
     sizeBytes: z.number().int(),
@@ -148,15 +188,106 @@ export const attemptSchema = z
     retryReason: z.string().nullable(),
   })
   .strict();
+export const candidateAttemptSchema = z
+  .object({
+    id: z.string(),
+    candidateId: z.string(),
+    attemptNumber: z.number().int().positive(),
+    status: z.enum(["running", "succeeded", "failed", "retrying"]),
+    startedAt: z.iso.datetime(),
+    completedAt: z.iso.datetime().nullable(),
+    latencyMs: z.number().int().nullable(),
+    providerRequestId: z.string().nullable(),
+    providerStatusCode: z.number().int().nullable(),
+    errorCode: z.string().nullable(),
+    errorMessage: z.string().nullable(),
+    retryDelayMs: z.number().int().nullable(),
+    retryReason: z.string().nullable(),
+  })
+  .strict();
+export const candidateSchema = z
+  .object({
+    id: z.string(),
+    batchId: z.string(),
+    ordinal: z.number().int().min(1).max(4),
+    status: candidateStatusSchema,
+    artifactId: z.string().nullable(),
+    artifact: artifactSchema.nullable(),
+    latencyMs: z.number().int().nullable(),
+    retryCount: z.number().int().nonnegative(),
+    providerRequestId: z.string().nullable(),
+    resolvedModel: z.string().nullable(),
+    usage: usageSchema,
+    estimatedCostMicroUsd: z.number().int().nullable(),
+    estimatedCostUsd: z.string().nullable(),
+    costBasis: costBasisSchema.nullable(),
+    pricingVersion: z.string().nullable(),
+    costComplete: z.boolean(),
+    errorCode: z.string().nullable(),
+    errorMessage: z.string().nullable(),
+    attempts: z.array(candidateAttemptSchema),
+    branchCount: z.number().int().nonnegative(),
+    createdAt: z.iso.datetime(),
+    startedAt: z.iso.datetime().nullable(),
+    completedAt: z.iso.datetime().nullable(),
+    selectedAt: z.iso.datetime().nullable(),
+  })
+  .strict();
+export const candidateBatchSchema = z
+  .object({
+    id: z.string(),
+    runId: z.string(),
+    phaseId: z.string(),
+    targetStepId: z.string(),
+    targetStepIndex: z.number().int().positive(),
+    phaseStepIndex: z.number().int().positive(),
+    sourceArtifactId: z.string(),
+    sourceRunNameSnapshot: z.string(),
+    sourceFrameLabel: z.string(),
+    sourceWidth: z.number().int().positive(),
+    sourceHeight: z.number().int().positive(),
+    sourceMediaType: z.string(),
+    lineageIdSnapshot: z.string(),
+    phaseNameSnapshot: z.string(),
+    phaseOrdinalSnapshot: z.number().int().positive(),
+    operation: generationOperationSchema,
+    promptSnapshot: z.string(),
+    settings: generationSettingsSchema,
+    settingsSchemaVersion: z.string(),
+    model: z.string(),
+    candidateCount: z.number().int().min(2).max(4),
+    status: candidateBatchStatusSchema,
+    selectedCandidateId: z.string().nullable(),
+    completedCandidates: z.number().int().nonnegative(),
+    failedCandidates: z.number().int().nonnegative(),
+    estimatedCostMicroUsd: z.number().int().nullable(),
+    estimatedCostUsd: z.string().nullable(),
+    observedCostMicroUsd: z.number().int().nonnegative(),
+    observedCostUsd: z.string(),
+    pricingVersion: z.string().nullable(),
+    previousRunStatus: runStatusValueSchema,
+    cancelRequestedAt: z.iso.datetime().nullable(),
+    candidates: z.array(candidateSchema),
+    createdAt: z.iso.datetime(),
+    startedAt: z.iso.datetime().nullable(),
+    readyAt: z.iso.datetime().nullable(),
+    resolvedAt: z.iso.datetime().nullable(),
+    completedAt: z.iso.datetime().nullable(),
+    errorCode: z.string().nullable(),
+    errorMessage: z.string().nullable(),
+  })
+  .strict();
 export const stepSchema = z
   .object({
     id: z.string(),
     runId: z.string(),
     index: z.number().int(),
-    status: z.enum(["queued", "running", "completed", "failed", "canceled"]),
+    status: stepStatusSchema,
     inputArtifactId: z.string().nullable(),
     outputArtifactId: z.string().nullable(),
     operation: generationOperationSchema.default("edit"),
+    executionMode: stepExecutionModeSchema.default("single"),
+    candidateBatchId: z.string().nullable().default(null),
     settings: generationSettingsSchema,
     model: z.string(),
     resolvedModel: z.string().nullable().default(null),
@@ -183,10 +314,7 @@ export const stepSchema = z
     }),
     estimatedCostMicroUsd: z.number().int().nullable().default(null),
     estimatedCostUsd: z.string().nullable().default(null),
-    costBasis: z
-      .enum(["providerUsage", "catalogEstimate", "mock", "unavailable"])
-      .nullable()
-      .default(null),
+    costBasis: costBasisSchema.nullable().default(null),
     pricingVersion: z.string().nullable().default(null),
     costComplete: z.boolean().default(false),
     attempts: z.array(attemptSchema).default([]),
@@ -199,14 +327,7 @@ export const runSchema = z
   .object({
     id: z.string(),
     name: z.string(),
-    status: z.enum([
-      "draft",
-      "queued",
-      "running",
-      "completed",
-      "failed",
-      "canceled",
-    ]),
+    status: runStatusValueSchema,
     sourceFileName: z.string().nullable(),
     sourceArtifactId: z.string().nullable(),
     originType: runOriginSchema.default("uploadedImage"),
@@ -217,6 +338,10 @@ export const runSchema = z
     branchSourceRunNameSnapshot: z.string().nullable().default(null),
     branchSourceStepIndex: z.number().int().nullable().default(null),
     branchSourceFrameLabel: z.string().nullable().default(null),
+    candidateBatchIdSnapshot: z.string().nullable().default(null),
+    candidateIdSnapshot: z.string().nullable().default(null),
+    candidateOrdinalSnapshot: z.number().int().nullable().default(null),
+    candidateSourceLabel: z.string().nullable().default(null),
     branchedAt: z.iso.datetime().nullable().default(null),
     prompt: z.string(),
     initialPrompt: z.string().nullable().default(null),
@@ -245,6 +370,7 @@ export const runSchema = z
     phases: z.array(runPhaseSchema).default([]),
     steps: z.array(stepSchema),
     artifacts: z.array(artifactSchema),
+    candidateBatches: z.array(candidateBatchSchema).default([]),
   })
   .strict();
 export const modelSchema = z
@@ -315,6 +441,26 @@ export const configSchema = z
         documentationVerifiedAt: "2026-08-03",
         mock: false,
       }),
+    candidateSets: z
+      .object({
+        available: z.boolean(),
+        minimumCandidateCount: z.number().int().min(2),
+        maximumCandidateCount: z.number().int().max(4),
+        workerCount: z.number().int().positive(),
+        supportedOperations: z.array(generationOperationSchema),
+        mockVariation: z.boolean(),
+        documentationVerifiedAt: z.string(),
+      })
+      .strict()
+      .default({
+        available: false,
+        minimumCandidateCount: 2,
+        maximumCandidateCount: 4,
+        workerCount: 1,
+        supportedOperations: ["edit"],
+        mockVariation: false,
+        documentationVerifiedAt: "2026-08-03",
+      }),
   })
   .strict();
 export const errorSchema = z
@@ -333,6 +479,18 @@ export const errorSchema = z
   })
   .strict();
 export const runListSchema = z.array(runSchema);
+export const candidateBatchListSchema = z.array(candidateBatchSchema);
+export const candidateFrameListSchema = z.array(
+  z.lazy(() => frameReferenceSchema),
+);
+export const selectCandidateResponseSchema = z
+  .object({
+    candidateBatch: candidateBatchSchema,
+    step: stepSchema,
+    run: runSchema,
+    generationQueued: z.boolean(),
+  })
+  .strict();
 export const frameReferenceSchema = z
   .object({
     artifactId: z.string(),
@@ -353,6 +511,11 @@ export const frameReferenceSchema = z
     phaseOrdinal: z.number().int().nullable().default(null),
     phaseStepIndex: z.number().int().nullable().default(null),
     phaseBoundaryBefore: z.boolean().default(false),
+    candidateBatchId: z.string().nullable().optional(),
+    candidateId: z.string().nullable().optional(),
+    candidateOrdinal: z.number().int().nullable().optional(),
+    candidateSelected: z.boolean().optional(),
+    candidateCommitted: z.boolean().optional(),
     url: z.string(),
     width: z.number().int(),
     height: z.number().int(),
@@ -563,6 +726,10 @@ export const exportFrameSchema = z
     phaseOrdinalSnapshot: z.number().int().nullable().default(null),
     phaseStepIndex: z.number().int().nullable().default(null),
     phaseBoundaryBefore: z.boolean().default(false),
+    candidateBatchIdSnapshot: z.string().nullable().default(null),
+    candidateIdSnapshot: z.string().nullable().default(null),
+    candidateOrdinalSnapshot: z.number().int().nullable().default(null),
+    candidateCountSnapshot: z.number().int().nullable().default(null),
     createdAt: z.iso.datetime(),
   })
   .strict();
@@ -682,14 +849,7 @@ export const driftSeriesSchema = z
 export const runStatusSchema = z
   .object({
     runId: z.string(),
-    status: z.enum([
-      "draft",
-      "queued",
-      "running",
-      "completed",
-      "failed",
-      "canceled",
-    ]),
+    status: runStatusValueSchema,
     currentStep: z.number().int().nullable(),
     requestedIterations: z.number().int().positive(),
     completedIterations: z.number().int().nonnegative(),
@@ -720,12 +880,7 @@ export const costEstimateSchema = z
     maximumEstimateUsd: z.string(),
     newEstimatedTotalMicroUsd: z.number().int(),
     newEstimatedTotalUsd: z.string(),
-    estimateBasis: z.enum([
-      "providerUsage",
-      "catalogEstimate",
-      "mock",
-      "unavailable",
-    ]),
+    estimateBasis: costBasisSchema,
     includesInputTokenEstimate: z.boolean(),
     assumptions: z.array(z.string()),
     warning: z.string(),
@@ -742,17 +897,35 @@ export const costEstimateSchema = z
       .strict(),
   })
   .strict();
+export const candidateEstimateSchema = z
+  .object({
+    runId: z.string(),
+    candidateCount: z.number().int().min(2).max(4),
+    perCandidateMinimumMicroUsd: z.number().int(),
+    perCandidateMinimumUsd: z.string(),
+    perCandidateMaximumMicroUsd: z.number().int(),
+    perCandidateMaximumUsd: z.string(),
+    batchMinimumMicroUsd: z.number().int(),
+    batchMinimumUsd: z.string(),
+    batchMaximumMicroUsd: z.number().int(),
+    batchMaximumUsd: z.string(),
+    remainingPhaseMaximumMicroUsd: z.number().int(),
+    remainingPhaseMaximumUsd: z.string(),
+    projectedRunTotalMicroUsd: z.number().int(),
+    projectedRunTotalUsd: z.string(),
+    currentCostMicroUsd: z.number().int(),
+    currentCostUsd: z.string(),
+    budgetRemainingMicroUsd: z.number().int().nullable(),
+    budgetRemainingUsd: z.string().nullable(),
+    pricingVersion: z.string(),
+    assumptions: z.array(z.string()),
+    warning: z.string(),
+  })
+  .strict();
 export const stopRunSchema = z
   .object({
     runId: z.string(),
-    status: z.enum([
-      "draft",
-      "queued",
-      "running",
-      "completed",
-      "failed",
-      "canceled",
-    ]),
+    status: runStatusValueSchema,
     stopRequestedAt: z.iso.datetime().nullable(),
     stopReason: z.string(),
     message: z.string(),
@@ -834,6 +1007,14 @@ export const runTelemetrySchema = z
         },
       }),
     steps: z.array(stepSchema),
+    candidateBatchCount: z.number().int().nonnegative().default(0),
+    activeCandidateBatch: candidateBatchSchema.nullable().default(null),
+    candidateProviderRequests: z.number().int().nonnegative().default(0),
+    candidateTotalCostMicroUsd: z.number().int().nonnegative().default(0),
+    candidateTotalCostUsd: z.string().default("0.000000"),
+    candidateRetryTotal: z.number().int().nonnegative().default(0),
+    candidateBranchCount: z.number().int().nonnegative().default(0),
+    candidateBatches: z.array(candidateBatchSchema).default([]),
   })
   .strict();
 export const promptImprovementResultSchema = z
@@ -889,6 +1070,16 @@ export const promptImprovementListSchema = z
   .object({ items: z.array(promptImprovementSchema) })
   .strict();
 export type Artifact = z.infer<typeof artifactSchema>;
+export type CandidateAttempt = z.infer<typeof candidateAttemptSchema>;
+export type Candidate = z.infer<typeof candidateSchema>;
+export type CandidateBatch = z.infer<typeof candidateBatchSchema>;
+export type CandidateEstimate = z.infer<typeof candidateEstimateSchema>;
+export type SelectCandidateResponse = z.infer<
+  typeof selectCandidateResponseSchema
+>;
+export type CandidateBatchStatus = z.infer<typeof candidateBatchStatusSchema>;
+export type CandidateStatus = z.infer<typeof candidateStatusSchema>;
+export type StepExecutionMode = z.infer<typeof stepExecutionModeSchema>;
 export type RunPhase = z.infer<typeof runPhaseSchema>;
 export type PhaseStatus = z.infer<typeof phaseStatusSchema>;
 export type PromptPurpose = z.infer<typeof promptPurposeSchema>;

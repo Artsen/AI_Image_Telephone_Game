@@ -37,6 +37,7 @@ npm run check
 See [getting started](docs/getting-started.md), [architecture](docs/architecture.md),
 [API contracts](docs/api-contracts.md), [media exports](docs/media-and-sequence-exports.md),
 [prompt phases and AI assistance](docs/prompt-phases-and-assistance.md),
+[candidate sets and branch promotion](docs/candidate-sets-and-branch-promotion.md),
 [FFmpeg setup](docs/ffmpeg-setup.md), [privacy](docs/persistence-and-privacy.md),
 [testing](docs/testing.md), and the [roadmap](docs/roadmap.md).
 
@@ -47,6 +48,10 @@ estimate and optional spending limit, then watch outputs arrive in the live grid
 records its exact phase and prompt snapshots. Terminal runs can add a new phase from the latest
 successful output. Optional AI assistance proposes structured initial or relative-edit prompts;
 it never applies a suggestion without explicit acceptance.
+
+An added phase can begin with a candidate set of two to four independent edits. Results arrive
+progressively, pause at an explicit decision, and only the selected frame becomes the next
+telephone step. Any completed choice can also be promoted to an independently stored branch.
 
 Compare any two frames with side-by-side, wipe, overlay, and absolute-difference views. Local perceptual analysis calculates a versioned Drift Index for an entire run or lineage path without making provider requests. Any successful frame can start an independently stored branch with its own prompt, settings, telemetry, and continuation lifecycle.
 

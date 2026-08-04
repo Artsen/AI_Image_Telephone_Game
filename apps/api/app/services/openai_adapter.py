@@ -40,6 +40,7 @@ class ImageGenerationRequest:
     prompt: str
     settings: ImageGenerationSettings
     source: Path | None = None
+    mock_variation_seed: str | None = None
 
 
 @dataclass(frozen=True)
@@ -397,6 +398,25 @@ class MockImageAdapter:
                 radius = 12 + digest[index + 2] / 255 * min(width, height) / 4
                 color = tuple(digest[(index + offset + 3) % 32] for offset in range(3))
                 draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=color)
+        if request.mock_variation_seed:
+            import hashlib
+
+            from PIL import ImageDraw, ImageEnhance
+
+            digest = hashlib.sha256(request.mock_variation_seed.encode("utf-8")).digest()
+            rendered = ImageEnhance.Color(rendered.convert("RGB")).enhance(
+                0.72 + (digest[0] / 255) * 0.7
+            )
+            draw = ImageDraw.Draw(rendered, "RGBA")
+            width, height = rendered.size
+            stripe = max(4, width // 42)
+            offset = digest[1] % max(stripe, 1)
+            color = (digest[2], digest[3], digest[4], 72)
+            for x in range(-height + offset, width, stripe * 4):
+                draw.line((x, 0, x + height, height), fill=color, width=stripe)
+            label = request.mock_variation_seed.rsplit(":", 1)[-1]
+            draw.rectangle((8, 8, 88, 38), fill=(0, 0, 0, 170))
+            draw.text((16, 14), f"Candidate {label}", fill=(255, 255, 255, 255))
         image_format = {"png": "PNG", "jpeg": "JPEG", "webp": "WEBP"}[request.settings.outputFormat]
         if image_format == "JPEG":
             rendered = rendered.convert("RGB")

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,6 +19,8 @@ class Settings(BaseSettings):
     image_telephone_web_host: str = "127.0.0.1"
     image_telephone_web_port: int = 5173
     image_telephone_export_workers: int = 1
+    image_telephone_candidate_workers: int = Field(default=1, ge=1, le=4)
+    image_telephone_mock_candidate_failure_slots: str = ""
     image_telephone_max_export_bytes: int = 512 * 1024 * 1024
     image_telephone_max_export_duration_seconds: int = 300
     image_telephone_export_font_path: Path | None = None

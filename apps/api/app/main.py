@@ -19,11 +19,17 @@ from app.domain.models import (
     AcceptPromptImprovementRequest,
     AppendRunPhaseRequest,
     BranchRunRequest,
+    CandidateBatch,
+    CandidateBranchRequest,
+    CandidateEstimate,
+    CandidateEstimateRequest,
+    CandidateSetCapabilities,
     ComparisonAnalysis,
     ComparisonRequest,
     ContinueRunRequest,
     CostEstimate,
     CostEstimateRequest,
+    CreateCandidateBatchRequest,
     CreatePromptImprovementRequest,
     CreatePromptRunRequest,
     CreateRunPhaseRequest,
@@ -36,6 +42,7 @@ from app.domain.models import (
     ExportDeleteResponse,
     ExportPreviewRequest,
     ExportSettings,
+    FrameReference,
     Health,
     ImageGenerationSettings,
     Lineage,
@@ -54,6 +61,8 @@ from app.domain.models import (
     RunStatusResponse,
     RunTelemetry,
     RuntimeConfiguration,
+    SelectCandidateRequest,
+    SelectCandidateResponse,
     SequenceProjection,
     Step,
     StopRunResponse,
@@ -62,11 +71,18 @@ from app.domain.models import (
     UpdateRunPhaseRequest,
 )
 from app.repositories.analysis import AnalysisRepository
+from app.repositories.candidates import CandidateRepository
 from app.repositories.database import Database, DatabaseError
 from app.repositories.exports import ExportRepository
 from app.repositories.prompts import PromptImprovementRepository
 from app.repositories.runs import RunRepository
 from app.services.analysis_jobs import AnalysisJobService
+from app.services.candidates import (
+    DOCUMENTATION_VERIFIED_AT,
+    MAX_CANDIDATES_PER_BATCH,
+    CandidateBatchRunner,
+    CandidateBatchService,
+)
 from app.services.capabilities import MODELS
 from app.services.comparison import ComparisonService
 from app.services.errors import AppError, public_error
@@ -83,7 +99,7 @@ from app.services.prompt_assistant import PromptAssistantService
 from app.services.storage import MEDIA_TYPES, StorageService
 from app.services.telemetry import TelemetryService
 
-VERSION = "2.4.0-alpha.2"
+VERSION = "2.5.0-alpha.1"
 
 
 def create_app(
@@ -98,6 +114,7 @@ def create_app(
     repository = RunRepository(database)
     analysis_repository = AnalysisRepository(database)
     export_repository = ExportRepository(database)
+    candidate_repository = CandidateRepository(database)
     prompt_repository = PromptImprovementRepository(database)
     provider = adapter or (
         MockImageAdapter(
@@ -115,11 +132,30 @@ def create_app(
     )
     repository.recover_interrupted()
     repository.recover_local_jobs()
+    candidate_repository.recover_interrupted()
     interrupted_exports = export_repository.recover_interrupted()
     job_runner = (
         runner_factory(service.execute) if runner_factory else RunJobRunner(service.execute)
     )
-    lineage = LineageService(repository, storage, pricing)
+    mock_failure_slots = {
+        int(value)
+        for value in runtime.image_telephone_mock_candidate_failure_slots.split(",")
+        if value.strip().isdigit()
+    }
+    candidate_service = CandidateBatchService(
+        repository,
+        candidate_repository,
+        prompt_repository,
+        storage,
+        provider,
+        pricing,
+        runtime.openai_api_key,
+        mock_failure_slots,
+    )
+    candidate_runner = CandidateBatchRunner(
+        candidate_service.execute, runtime.image_telephone_candidate_workers
+    )
+    lineage = LineageService(repository, storage, pricing, candidate_repository)
     phases = PhaseService(repository, prompt_repository)
     prompt_assistant = PromptAssistantService(
         prompt_repository,
@@ -155,6 +191,7 @@ def create_app(
     async def lifespan(_: FastAPI):
         yield
         job_runner.shutdown()  # type: ignore[attr-defined]
+        candidate_runner.shutdown()
         analysis_jobs.shutdown()
         export_service.shutdown()
 
@@ -176,6 +213,9 @@ def create_app(
         job_runner,
     )
     app.state.pricing_service, app.state.telemetry_service = pricing, telemetry
+    app.state.candidate_repository = candidate_repository
+    app.state.candidate_service = candidate_service
+    app.state.candidate_runner = candidate_runner
     app.state.lineage_service = lineage
     app.state.comparison_service = comparisons
     app.state.analysis_job_service = analysis_jobs
@@ -281,6 +321,10 @@ def create_app(
                 "image.generate",
                 "image.generate.fromPrompt",
                 "image.edit.sequential",
+                "image.candidates.generate",
+                "image.candidates.select",
+                "image.candidates.retryMissing",
+                "lineage.branch.candidate",
                 "image.output.png",
                 "image.output.jpeg",
                 "image.output.webp",
@@ -326,6 +370,13 @@ def create_app(
             maxUploadBytes=runtime.max_upload_bytes,
             supportedMediaTypes=list(MEDIA_TYPES),
             promptAssistant=prompt_assistant.capabilities(),
+            candidateSets=CandidateSetCapabilities(
+                available=True,
+                maximumCandidateCount=MAX_CANDIDATES_PER_BATCH,
+                workerCount=runtime.image_telephone_candidate_workers,
+                mockVariation=runtime.image_telephone_mock_generation,
+                documentationVerifiedAt=DOCUMENTATION_VERIFIED_AT,
+            ),
         )
 
     @app.get("/api/export-capabilities", response_model=ExportCapabilities)
@@ -341,6 +392,10 @@ def create_app(
         return pricing.estimate(
             request.model_copy(update={"mock": runtime.image_telephone_mock_generation})
         )
+
+    @app.post("/api/candidate-estimates", response_model=CandidateEstimate)
+    def candidate_estimate(request: CandidateEstimateRequest) -> CandidateEstimate:
+        return candidate_service.estimate(request)
 
     @app.get("/api/runs/{run_id}", response_model=Run)
     def get_run(run_id: str) -> Run:
@@ -578,6 +633,77 @@ def create_app(
     @app.post("/api/runs/{run_id}/branches", response_model=Run, status_code=201)
     def create_branch(run_id: str, request: BranchRunRequest) -> Run:
         return lineage.create_branch(run_id, request)
+
+    @app.get("/api/runs/{run_id}/candidate-batches", response_model=list[CandidateBatch])
+    def list_candidate_batches(run_id: str) -> list[CandidateBatch]:
+        get_run(run_id)
+        return candidate_repository.list_for_run(run_id)
+
+    @app.post(
+        "/api/runs/{run_id}/candidate-batches",
+        response_model=CandidateBatch,
+        status_code=202,
+    )
+    def create_candidate_batch(
+        run_id: str,
+        request: CreateCandidateBatchRequest,
+        x_openai_api_key: Annotated[str | None, Header()] = None,
+    ) -> CandidateBatch:
+        batch, api_key = candidate_service.create(run_id, request, x_openai_api_key)
+        if request.startImmediately and not candidate_runner.submit(batch.id, api_key):
+            raise public_error("candidate_batch_active", "This candidate set is already active.")
+        return batch
+
+    @app.get("/api/candidate-batches/{batch_id}", response_model=CandidateBatch)
+    def get_candidate_batch(batch_id: str) -> CandidateBatch:
+        batch = candidate_repository.batch(batch_id)
+        if batch is None:
+            raise public_error("not_found", "The requested candidate set was not found.")
+        return batch
+
+    @app.get("/api/candidate-batches/{batch_id}/frames", response_model=list[FrameReference])
+    def get_candidate_frames(batch_id: str) -> list[FrameReference]:
+        return candidate_service.frames(batch_id)
+
+    @app.post("/api/candidate-batches/{batch_id}/cancel", response_model=CandidateBatch)
+    def cancel_candidate_batch(batch_id: str) -> CandidateBatch:
+        return candidate_service.cancel(batch_id)
+
+    @app.post(
+        "/api/candidate-batches/{batch_id}/retry",
+        response_model=CandidateBatch,
+        status_code=202,
+    )
+    def retry_candidate_batch(
+        batch_id: str,
+        x_openai_api_key: Annotated[str | None, Header()] = None,
+    ) -> CandidateBatch:
+        batch, api_key = candidate_service.retry(batch_id, x_openai_api_key)
+        if not candidate_runner.submit(batch.id, api_key):
+            raise public_error("candidate_batch_active", "This candidate set is already active.")
+        return batch
+
+    @app.post(
+        "/api/candidate-batches/{batch_id}/select",
+        response_model=SelectCandidateResponse,
+    )
+    def select_candidate(
+        batch_id: str,
+        request: SelectCandidateRequest,
+        x_openai_api_key: Annotated[str | None, Header()] = None,
+    ) -> SelectCandidateResponse:
+        response, api_key = candidate_service.select(
+            batch_id, request.candidateId, x_openai_api_key
+        )
+        if response.generationQueued:
+            assert api_key is not None
+            if not job_runner.submit(response.run.id, api_key):  # type: ignore[attr-defined]
+                raise public_error("run_active", "This run already has an active worker.")
+        return response
+
+    @app.post("/api/candidates/{candidate_id}/branches", response_model=Run, status_code=201)
+    def create_candidate_branch(candidate_id: str, request: CandidateBranchRequest) -> Run:
+        return lineage.create_candidate_branch(candidate_id, request)
 
     @app.get("/api/runs/{run_id}/lineage", response_model=Lineage)
     def get_run_lineage(run_id: str) -> Lineage:

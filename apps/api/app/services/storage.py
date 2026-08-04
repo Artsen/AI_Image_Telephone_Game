@@ -32,6 +32,7 @@ class StorageService:
         for directory in (
             "sources",
             "generated",
+            "candidates",
             "exports",
             "temporary",
             "temporary/exports",
@@ -69,6 +70,14 @@ class StorageService:
                 "provider_service", "The provider returned a different image format than requested."
             )
         return self._store_bytes(data, "generated", detected)
+
+    def store_candidate(self, data: bytes, media_type: str = "image/png") -> StoredImage:
+        detected = self.detect_media_type(data)
+        if detected != media_type:
+            raise public_error(
+                "provider_service", "The provider returned a different image format than requested."
+            )
+        return self._store_bytes(data, "candidates", detected)
 
     @staticmethod
     def detect_media_type(data: bytes) -> str:

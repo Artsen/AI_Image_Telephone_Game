@@ -17,6 +17,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   Artifact,
+  CandidateEstimate,
   CostEstimate,
   Run,
   RunTelemetry,
@@ -30,6 +31,7 @@ import {
 } from "../../components/AddPhaseDialog";
 import { DeleteRunDialog } from "../../components/DeleteRunDialog";
 import { RunContinuationPanel } from "../../components/RunContinuationPanel";
+import { CandidateDecisionPanel } from "../../components/CandidateDecisionPanel";
 import {
   Button,
   EmptyState,
@@ -57,6 +59,7 @@ export function RunView({
   onHistory,
   onCompare,
   onExport,
+  onRunUpdate,
 }: {
   run: Run | null;
   config: RuntimeConfig | null;
@@ -72,6 +75,7 @@ export function RunView({
   onHistory: () => void;
   onCompare: () => void;
   onExport: () => void;
+  onRunUpdate: (run: Run) => void;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [phaseDialogOpen, setPhaseDialogOpen] = useState(false);
@@ -82,6 +86,8 @@ export function RunView({
   const [deleting, setDeleting] = useState(false);
   const [continuationEstimate, setContinuationEstimate] =
     useState<CostEstimate | null>(null);
+  const [candidateEstimate, setCandidateEstimate] =
+    useState<CandidateEstimate | null>(null);
   const [telemetry, setTelemetry] = useState<RunTelemetry | null>(null);
   const phaseTriggerRef = useRef<HTMLButtonElement>(null);
   const draftRunId = useRef(run?.id);
@@ -99,6 +105,7 @@ export function RunView({
     setPhaseDraft(createPhaseDraft(run));
     setPhaseDialogOpen(false);
     setContinuationEstimate(null);
+    setCandidateEstimate(null);
   }, [run]);
 
   useEffect(() => {
@@ -137,6 +144,34 @@ export function RunView({
     }, 250);
     return () => window.clearTimeout(timeout);
   }, [phaseDialogOpen, phaseDraft.steps, remainingCapacity, run]);
+  useEffect(() => {
+    if (
+      !run ||
+      !phaseDialogOpen ||
+      phaseDraft.startMode !== "candidateSet" ||
+      !Number.isInteger(phaseDraft.steps) ||
+      phaseDraft.steps < 1 ||
+      phaseDraft.steps > remainingCapacity
+    ) {
+      setCandidateEstimate(null);
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      void api
+        .candidateEstimate({
+          runId: run.id,
+          candidateCount: phaseDraft.candidateCount,
+          newPhase: {
+            name: phaseDraft.name || "New phase",
+            prompt: phaseDraft.prompt || run.iterationPrompt,
+            requestedSteps: phaseDraft.steps,
+          },
+        })
+        .then(setCandidateEstimate)
+        .catch(() => setCandidateEstimate(null));
+    }, 250);
+    return () => window.clearTimeout(timeout);
+  }, [phaseDialogOpen, phaseDraft, remainingCapacity, run]);
 
   if (!run)
     return (
@@ -155,6 +190,9 @@ export function RunView({
     );
 
   const active = run.status === "queued" || run.status === "running";
+  const candidateGenerating = run.candidateBatches.some((batch) =>
+    ["queued", "running"].includes(batch.status),
+  );
   const selected =
     run.artifacts.find((item) => item.id === selectedId) ??
     generated.at(-1) ??
@@ -217,40 +255,43 @@ export function RunView({
       </header>
 
       {error && <Notice tone="error">{error}</Notice>}
-      {run.status === "failed" && (
-        <Notice tone="error">
-          Step {failedStep?.index ?? run.completedIterations + 1} stopped the
-          run: {failedStep?.errorMessage || "The generation failed."}{" "}
-          {failedStep && (
-            <>
-              <Button
-                variant="secondary"
-                disabled={!canRetry}
-                onClick={() => void onRetry(failedStep.index, temporaryKey)}
-                icon={<RotateCcw size={16} />}
-              >
-                Retry iteration {failedStep.index}
-              </Button>
-              <details className="attempt-history failed-attempts">
-                <summary>
-                  Attempt history ({failedStep.attempts.length})
-                </summary>
-                {failedStep.attempts.map((attempt) => (
-                  <div className="attempt-row" key={attempt.id}>
-                    <strong>Attempt {attempt.attemptNumber}</strong>
-                    <StatusBadge status={attempt.status} />
-                    <span>{formatDuration(attempt.latencyMs)}</span>
-                    <span>{attempt.providerRequestId ?? "No request ID"}</span>
-                    {attempt.errorMessage && (
-                      <span>{attempt.errorMessage}</span>
-                    )}
-                  </div>
-                ))}
-              </details>
-            </>
-          )}
-        </Notice>
-      )}
+      {run.status === "failed" &&
+        failedStep?.executionMode !== "candidateSet" && (
+          <Notice tone="error">
+            Step {failedStep?.index ?? run.completedIterations + 1} stopped the
+            run: {failedStep?.errorMessage || "The generation failed."}{" "}
+            {failedStep && (
+              <>
+                <Button
+                  variant="secondary"
+                  disabled={!canRetry}
+                  onClick={() => void onRetry(failedStep.index, temporaryKey)}
+                  icon={<RotateCcw size={16} />}
+                >
+                  Retry iteration {failedStep.index}
+                </Button>
+                <details className="attempt-history failed-attempts">
+                  <summary>
+                    Attempt history ({failedStep.attempts.length})
+                  </summary>
+                  {failedStep.attempts.map((attempt) => (
+                    <div className="attempt-row" key={attempt.id}>
+                      <strong>Attempt {attempt.attemptNumber}</strong>
+                      <StatusBadge status={attempt.status} />
+                      <span>{formatDuration(attempt.latencyMs)}</span>
+                      <span>
+                        {attempt.providerRequestId ?? "No request ID"}
+                      </span>
+                      {attempt.errorMessage && (
+                        <span>{attempt.errorMessage}</span>
+                      )}
+                    </div>
+                  ))}
+                </details>
+              </>
+            )}
+          </Notice>
+        )}
       {run.stopReason === "estimatedBudgetReached" && (
         <Notice tone="warning">
           Run stopped before the next step because the estimated spending limit
@@ -261,6 +302,14 @@ export function RunView({
         <Notice>
           Run stopped after preserving the latest completed image.
         </Notice>
+      )}
+
+      {run.candidateBatches.length > 0 && (
+        <CandidateDecisionPanel
+          run={run}
+          temporaryKey={temporaryKey}
+          onRunUpdate={onRunUpdate}
+        />
       )}
 
       <section
@@ -301,7 +350,7 @@ export function RunView({
           label="Current attempt"
           value={currentAttempt(run) ?? (active ? "Starting" : "None")}
         />
-        {active && (
+        {active && !candidateGenerating && (
           <Button
             variant="secondary"
             icon={<Square size={16} />}
@@ -635,6 +684,7 @@ export function RunView({
         }
         draft={phaseDraft}
         estimate={continuationEstimate}
+        candidateEstimate={candidateEstimate}
         remainingCapacity={remainingCapacity}
         temporaryKey={temporaryKey}
         busy={busy}
@@ -650,6 +700,7 @@ export function RunView({
               createPhaseDraftAfterSuccess(run, options, remainingCapacity),
             );
             setContinuationEstimate(null);
+            setCandidateEstimate(null);
             setPhaseDialogOpen(false);
           }
           return succeeded;
@@ -679,6 +730,8 @@ function createPhaseDraft(run: Run | null): PhaseDraft {
     steps: Math.min(5, remaining),
     budgetMode: "keep",
     budgetValue: "",
+    startMode: "single",
+    candidateCount: 4,
   };
 }
 
@@ -693,6 +746,8 @@ function createPhaseDraftAfterSuccess(
     steps: Math.min(5, Math.max(1, priorCapacity - options.steps)),
     budgetMode: "keep",
     budgetValue: "",
+    startMode: options.startMode,
+    candidateCount: options.candidateCount,
   };
 }
 

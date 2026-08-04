@@ -98,11 +98,21 @@ erDiagram
   RUN ||--o{ EXPORT : sources
   EXPORT ||--o{ EXPORT_FRAME : snapshots
   EXPORT ||--o{ LOCAL_JOB : processes
+  RUN ||--o{ CANDIDATE_BATCH : decides
+  CANDIDATE_BATCH ||--|{ CANDIDATE : contains
+  CANDIDATE ||--o{ CANDIDATE_ATTEMPT : records
+  CANDIDATE ||--o| ARTIFACT : produces
 ```
 
 A run owns an ordered sequence. A step index is one logical telephone iteration; provider and user retries add attempts to that step rather than duplicate result frames. Step settings and pricing versions are snapshotted. Artifacts store display metadata and an internal relative storage path; public responses expose IDs and API URLs only.
 
 Lineages are stable run groups rather than derived trees. Branches physically copy the selected successful artifact through `StorageService`, then snapshot their source provenance. Sequence projection is deterministic and shared by Compare, drift jobs, and future exports. Parent deletion sets live parent references to null while retaining snapshots and descendant files.
+
+Candidate batches are immutable decision snapshots attached to a single logical step. Their
+sequential provider calls run in a dedicated bounded pool. Selection atomically converts one
+candidate artifact into the step output; projections continue to ignore every unselected
+candidate. Candidate promotion copies the image before creating its child run, matching ordinary
+branch deletion guarantees.
 
 ## Perceptual analysis
 
@@ -121,12 +131,12 @@ Normalization is versioned as `contain-512-srgb-gray-v1`. Comparisons are durabl
 
 ## Recovery
 
-Workers are process-local and runs continue independently of browser navigation or refresh. On startup, active attempts and steps become safely interrupted. Runs with a persisted stop request become canceled; other queued/running runs become failed. Paid work never automatically restarts. Local analysis jobs also become explicitly failed after interruption and can be restarted without recomputing cached comparisons. Completed outputs, costs, usage, and attempt history remain intact.
+Workers are process-local and runs continue independently of browser navigation or refresh. On startup, active attempts and steps become safely interrupted. Runs with a persisted stop request become canceled; other queued/running runs become failed. Candidate recovery then restores a partial decision to `awaitingSelection` when a paid candidate artifact exists, or marks it failed for explicit retry when none exists. Paid work never automatically restarts. Local analysis jobs also become explicitly failed after interruption and can be restarted without recomputing cached comparisons. Completed outputs, costs, usage, and attempt history remain intact.
 
 ## Boundaries
 
 - **Frontend:** route-like view state, upload preview, theme, API response validation, and result presentation.
 - **Backend:** request validation, secrets, model/export capabilities, centralized retries, pricing, budget admission, orchestration, persistence, exports, and safe errors.
-- **Storage:** `data/sources`, `data/generated`, `data/exports`, and `data/temporary`; all paths are root-confined.
+- **Storage:** `data/sources`, `data/generated`, `data/candidates`, `data/exports`, and `data/temporary`; all paths are root-confined.
 - **Public API:** camelCase UTC contracts. Database rows and absolute paths never cross this boundary.
 - **Tool hub:** `/api/tool-manifest`, `/health`, `/ready`, and future run polling provide discovery without direct SQLite access.
